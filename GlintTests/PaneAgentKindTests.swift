@@ -3,6 +3,39 @@ import XCTest
 
 final class PaneAgentKindTests: XCTestCase {
 
+    private let codexResumeCommand = #"codex resume -c 'tui.terminal_title=["thread-id"]'"#
+
+    func testCodexTerminalTitleMatchesOnlyItsThreadUUID() throws {
+        let id = "01a222a1-bd68-71d0-b368-cd51e0b12345"
+        let full = try XCTUnwrap(CodexTerminalThread(title: id.uppercased()))
+        let abbreviated = try XCTUnwrap(CodexTerminalThread(title: "01a222a1-bd68-71d0-b368-cd51e..."))
+        XCTAssertEqual(full.fullID, id)
+        XCTAssertNil(abbreviated.fullID)
+        XCTAssertTrue(abbreviated.matches(id))
+        XCTAssertFalse(abbreviated.matches("01a222a1-bd68-71d0-b368-cd51f0b12345"))
+        XCTAssertFalse(abbreviated.matches("01a222a1-bd68-71d0-b368-cd51e"))
+        XCTAssertNil(CodexTerminalThread(title: "project | 01a222a1-bd68-71d0-b368-cd51e..."))
+    }
+
+    func testCodexProgramStatusCanSpanPTYReads() {
+        let parser = CodexProgramStatusStream()
+        var states: [CodexProgramStatus] = []
+        let chunks = [
+            "unrelated output\u{1B}]75",
+            "01;state=work",
+            "ing:app=codex\u{1B}",
+            "\\",
+            "\u{1B}]7501;state=blocked:app=codex:kind=permission\u{07}",
+            "\u{1B}]7501;state=blocked:app=other:kind=question\u{1B}\\",
+            "\u{1B}]7501;state=broken\u{1B}]7501;state=done:app=codex\u{1B}\\",
+            "\u{1B}]7501;state=clear\u{1B}\\",
+        ]
+        for chunk in chunks {
+            Array(chunk.utf8).withUnsafeBufferPointer { parser.consume($0) { states.append($0) } }
+        }
+        XCTAssertEqual(states, [.working, .permission, .done, .clear])
+    }
+
     // MARK: displayName
 
     func testClaudeDisplayName() {
@@ -93,7 +126,7 @@ final class PaneAgentKindTests: XCTestCase {
         XCTAssertEqual(PaneAgentKind.claude.restoreCommand(sessionId: "abc-123"),
                        "claude --resume abc-123\n")
         XCTAssertEqual(PaneAgentKind.codex.restoreCommand(sessionId: "abc-123"),
-                       "codex resume abc-123\n")
+                       "\(codexResumeCommand) abc-123\n")
         XCTAssertEqual(PaneAgentKind.opencode.restoreCommand(sessionId: "abc-123"),
                        "opencode --session abc-123\n")
         XCTAssertEqual(PaneAgentKind.devin.restoreCommand(sessionId: "abc-123"),
@@ -108,7 +141,7 @@ final class PaneAgentKindTests: XCTestCase {
         XCTAssertEqual(PaneAgentKind.claude.restoreCommand(sessionId: nil),
                        "claude --continue\n")
         XCTAssertEqual(PaneAgentKind.codex.restoreCommand(sessionId: nil),
-                       "codex resume --last\n")
+                       "\(codexResumeCommand) --last\n")
         XCTAssertEqual(PaneAgentKind.opencode.restoreCommand(sessionId: nil),
                        "opencode --continue\n")
         XCTAssertEqual(PaneAgentKind.devin.restoreCommand(sessionId: nil),
@@ -127,7 +160,7 @@ final class PaneAgentKindTests: XCTestCase {
         XCTAssertEqual(PaneAgentKind.claude.restoreCommand(sessionId: injected),
                        "claude --continue\n")
         XCTAssertEqual(PaneAgentKind.codex.restoreCommand(sessionId: injected),
-                       "codex resume --last\n")
+                       "\(codexResumeCommand) --last\n")
     }
 
     // MARK: restoreCommand — non-default Codex Home prefix
@@ -138,16 +171,16 @@ final class PaneAgentKindTests: XCTestCase {
         // ~/.codex where the session doesn't exist (#45 for multi-home).
         let home = "/Users/test/codex-secondary"
         XCTAssertEqual(PaneAgentKind.codex.restoreCommand(sessionId: "abc-123", codexHome: home),
-                       "CODEX_HOME='\(home)' codex resume abc-123\n")
+                       "CODEX_HOME='\(home)' \(codexResumeCommand) abc-123\n")
         // Fallback form (--last) carries the prefix too.
         XCTAssertEqual(PaneAgentKind.codex.restoreCommand(sessionId: nil, codexHome: home),
-                       "CODEX_HOME='\(home)' codex resume --last\n")
+                       "CODEX_HOME='\(home)' \(codexResumeCommand) --last\n")
     }
 
     func testRestoreCommandCodexHomeIgnoredForDefaultAndOtherKinds() {
         // Default home (nil) ⇒ no prefix; other agents ignore the home entirely.
         XCTAssertEqual(PaneAgentKind.codex.restoreCommand(sessionId: "abc-123", codexHome: nil),
-                       "codex resume abc-123\n")
+                       "\(codexResumeCommand) abc-123\n")
         XCTAssertEqual(PaneAgentKind.claude.restoreCommand(sessionId: "abc-123", codexHome: "/x"),
                        "claude --resume abc-123\n")
     }
@@ -239,9 +272,9 @@ final class PaneAgentKindTests: XCTestCase {
         XCTAssertEqual(PaneAgentKind.claude.restoreCommand(sessionId: nil, launchFlags: ["--dangerously-skip-permissions"]),
                        "claude --dangerously-skip-permissions --continue\n")
         XCTAssertEqual(PaneAgentKind.codex.restoreCommand(sessionId: "abc-123", launchFlags: ["--dangerously-bypass-approvals-and-sandbox"]),
-                       "codex resume --dangerously-bypass-approvals-and-sandbox abc-123\n")
+                       "\(codexResumeCommand) --dangerously-bypass-approvals-and-sandbox abc-123\n")
         XCTAssertEqual(PaneAgentKind.codex.restoreCommand(sessionId: nil, launchFlags: ["--dangerously-bypass-approvals-and-sandbox"]),
-                       "codex resume --dangerously-bypass-approvals-and-sandbox --last\n")
+                       "\(codexResumeCommand) --dangerously-bypass-approvals-and-sandbox --last\n")
         XCTAssertEqual(PaneAgentKind.grok.restoreCommand(sessionId: "abc-123", launchFlags: ["--always-approve"]),
                        "grok --always-approve --resume abc-123\n")
         XCTAssertEqual(PaneAgentKind.grok.restoreCommand(sessionId: nil, launchFlags: ["--always-approve"]),
@@ -252,7 +285,7 @@ final class PaneAgentKindTests: XCTestCase {
         let home = "/Users/test/codex-secondary"
         XCTAssertEqual(PaneAgentKind.codex.restoreCommand(sessionId: "abc-123", codexHome: home,
                                                           launchFlags: ["--sandbox", "danger-full-access"]),
-                       "CODEX_HOME='\(home)' codex resume --sandbox danger-full-access abc-123\n")
+                       "CODEX_HOME='\(home)' \(codexResumeCommand) --sandbox danger-full-access abc-123\n")
     }
 
     func testRestoreCommandDropsTamperedLaunchFlags() {
@@ -310,9 +343,9 @@ final class PaneAgentKindTests: XCTestCase {
         let flags = WorkspaceStore.restoreLaunchFlags(for: .codex, captured: recorded, alwaysSkip: true)
         XCTAssertEqual(flags, ["--dangerously-bypass-approvals-and-sandbox", "--no-daemon"])
         XCTAssertEqual(PaneAgentKind.codex.restoreCommand(sessionId: "abc-123", launchFlags: flags),
-                       "codex resume --dangerously-bypass-approvals-and-sandbox --no-daemon abc-123\n")
+                       "\(codexResumeCommand) --dangerously-bypass-approvals-and-sandbox --no-daemon abc-123\n")
         XCTAssertEqual(PaneAgentKind.codex.restoreCommand(sessionId: nil, launchFlags: recorded),
-                       "codex resume --no-daemon --sandbox workspace-write --last\n")
+                       "\(codexResumeCommand) --no-daemon --sandbox workspace-write --last\n")
     }
 
     // MARK: helpers

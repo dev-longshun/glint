@@ -400,11 +400,19 @@ enum AgentHookInstaller {
       fi
     fi
 
-    # Always exits 0 — a missing pane/socket or a `nc` failure is silently
-    # swallowed so a transient bridge outage can never block an agent hook.
+    # Shared Codex servers can start outside Glint and have no pane env.
+    # They can still report a session ID to a Glint that saw it in a live TUI.
+    RELAY_BY_SESSION=""
+    if [ "$AGENT" = "codex" ] && [ -z "${GLINT_PANE_FILE:-}" ]; then
+      RELAY_BY_SESSION=1
+    fi
     if [ -z "$PANE" ] || [ -z "$SOCK" ] || [ ! -S "$SOCK" ]; then
-      cat >/dev/null 2>&1
-      exit 0
+      PANE=""
+      SOCK=""
+      if [ -z "$RELAY_BY_SESSION" ]; then
+        cat >/dev/null 2>&1
+        exit 0
+      fi
     fi
 
     umask 077
@@ -525,14 +533,30 @@ enum AgentHookInstaller {
 
     if [ -n "$SESSION" ]; then
       SESSION_B64=$(printf '%s' "$SESSION" | /usr/bin/base64 | /usr/bin/tr -d '\\r\\n')
-      printf '{"pane":"%s","hook":"%s","agent":"%s","session_b64":"%s"%s}\\n' \\
-        "$PANE" "$HOOK" "$AGENT" "$SESSION_B64" "$APPROVAL_META" \\
-        | /usr/bin/nc -U -w 1 "$SOCK" >/dev/null 2>&1 || true
-    else
-      printf '{"pane":"%s","hook":"%s","agent":"%s"%s}\\n' \\
-        "$PANE" "$HOOK" "$AGENT" "$APPROVAL_META" \\
-        | /usr/bin/nc -U -w 1 "$SOCK" >/dev/null 2>&1 || true
+      APPROVAL_META=$(printf '%s,"session_b64":"%s"' "$APPROVAL_META" "$SESSION_B64")
     fi
+
+    send_report() {
+      printf '{"pane":"%s","hook":"%s","agent":"%s"%s}\\n' \\
+        "$1" "$HOOK" "$AGENT" "$APPROVAL_META" \\
+        | /usr/bin/nc -U -w 1 "$2" >/dev/null 2>&1 || true
+    }
+
+    if [ -n "$RELAY_BY_SESSION" ] && [ "${#SESSION}" -eq 36 ]; then
+      # The directory is private to this user. Send to other live Glint
+      # instances as well: an inherited socket may belong to Debug or to a
+      # different window. Only a matching live TUI can claim these events.
+      for TARGET in "$HOME"/.glint/run/agent-[0-9]*.sock "$HOME"/.glint/run/agent-debug-[0-9]*.sock; do
+        [ "$TARGET" != "$SOCK" ] && [ -S "$TARGET" ] || continue
+        TARGET_PID=${TARGET##*-}
+        TARGET_PID=${TARGET_PID%.sock}
+        case "$TARGET_PID" in *[!0-9]*|0|"") continue ;; esac
+        kill -0 "$TARGET_PID" 2>/dev/null || continue
+        send_report "" "$TARGET" &
+      done
+    fi
+    if [ -n "$SOCK" ]; then send_report "$PANE" "$SOCK"; fi
+    wait
     exit 0
     """
 

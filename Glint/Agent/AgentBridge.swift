@@ -185,10 +185,7 @@ final class AgentBridge {
     }
 
     static func decodeHookLine(_ line: Data) -> [String: String]? {
-        guard let env = try? JSONDecoder().decode(HookEnvelope.self, from: line),
-              !env.pane.isEmpty else {
-            return nil
-        }
+        guard let env = try? JSONDecoder().decode(HookEnvelope.self, from: line) else { return nil }
         var result = ["pane": env.pane, "hook": env.hook]
         if let encoded = env.cwdB64,
            let data = Data(base64Encoded: encoded),
@@ -202,6 +199,10 @@ final class AgentBridge {
            let value = String(data: data, encoding: .utf8),
            !value.isEmpty {
             result["session"] = value
+        }
+        if env.pane.isEmpty {
+            guard env.agent == "codex",
+                  let session = result["session"], UUID(uuidString: session) != nil else { return nil }
         }
         if let encoded = env.transcriptB64,
            let data = Data(base64Encoded: encoded),

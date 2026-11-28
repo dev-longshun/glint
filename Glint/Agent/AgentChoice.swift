@@ -21,7 +21,7 @@ enum AgentChoice: String, CaseIterable, Identifiable {
     var command: String? {
         switch self {
         case .claude: return "claude"
-        case .codex: return "codex"
+        case .codex: return "codex \(CodexTerminalThread.titleOption)"
         case .opencode: return "opencode"
         case .devin: return "devin"
         case .omp: return "omp"
@@ -126,10 +126,9 @@ extension AgentLaunchItem {
         )
     }
 
-    /// `codex` seeded with the home's `CODEX_HOME`. The default `~/.codex` is
-    /// codex's own default, so it launches bare with no override.
-    private static func codexCommand(for home: CodexHome) -> String {
-        guard home.resolvedURL != CodexHome.default.resolvedURL else { return "codex" }
-        return "CODEX_HOME=\(posixShellQuoted(home.resolvedURL.path)) codex"
+    private static func codexCommand(for home: CodexHome) -> String? {
+        guard let command = AgentChoice.codex.command else { return nil }
+        guard home.resolvedURL != CodexHome.default.resolvedURL else { return command }
+        return "CODEX_HOME=\(posixShellQuoted(home.resolvedURL.path)) \(command)"
     }
 }

@@ -82,6 +82,18 @@ final class AgentHookRoutingTests: XCTestCase {
     }
 
     @MainActor
+    func testAddresslessCodexHookRequiresLiveBinding() throws {
+        let (store, _, glint) = try codexRoutingFixture()
+        let session = "019eed23-2baa-7043-be10-c1254064dbee"
+        store.workspaces[1].panes[glint.pane]?.sessionIds = ["codex": session]
+        store.handleAgentEvent([
+            "pane": "", "agent": "codex", "hook": "UserPromptSubmit",
+            "session": session, "cwd": "/tmp/glint",
+        ])
+        XCTAssertNil(store.paneAgentState[glint])
+    }
+
+    @MainActor
     func testNoDaemonCodexHookTrustsAddressedPaneInSharedCwd() throws {
         let (store, c1, glint) = try codexRoutingFixture()
         store.paneProcesses[c1] = "codex"
@@ -244,6 +256,18 @@ final class AgentHookRoutingTests: XCTestCase {
     func testEnvelopeWithoutPaneIsRejected() throws {
         let line = try XCTUnwrap(#"{"hook":"Stop","agent":"codex"}"#.data(using: .utf8))
         XCTAssertNil(AgentBridge.decodeHookLine(line))
+    }
+
+    func testCodexReporterSendsSessionWhenDaemonHasNoPaneEnvironment() throws {
+        let decoded = try XCTUnwrap(runReporter(
+            hook: "UserPromptSubmit", agent: "codex", pane: "",
+            stdinJSON: #"{"session_id":"019eed23-2baa-7043-be10-c1254064dbee"}"#,
+            extraEnv: ["GLINT_AGENT_SOCK": ""], expectSocketTraffic: true
+        ))
+        XCTAssertEqual(decoded, [
+            "pane": "", "hook": "UserPromptSubmit", "agent": "codex",
+            "session": "019eed23-2baa-7043-be10-c1254064dbee",
+        ])
     }
 
     func testReporterScriptParses() throws {
@@ -599,9 +623,10 @@ final class AgentHookRoutingTests: XCTestCase {
         expectSocketTraffic: Bool
     ) throws -> [String: String]? {
         let root = URL(fileURLWithPath: "/tmp/gr-\(UUID().uuidString)", isDirectory: true)
-        let socket = root.appendingPathComponent("agent.sock")
         let script = root.appendingPathComponent("glint-report.sh")
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let run = root.appendingPathComponent(".glint/run", isDirectory: true)
+        let socket = run.appendingPathComponent("agent-\(getpid()).sock")
+        try FileManager.default.createDirectory(at: run, withIntermediateDirectories: true)
         try AgentHookInstaller.scriptBody.write(to: script, atomically: true, encoding: .utf8)
         defer { try? FileManager.default.removeItem(at: root) }
 
@@ -622,8 +647,10 @@ final class AgentHookRoutingTests: XCTestCase {
         reporter.executableURL = URL(fileURLWithPath: "/bin/sh")
         reporter.arguments = [script.path, hook, agent]
         var environment = ProcessInfo.processInfo.environment
+        environment["HOME"] = root.path
         environment["GLINT_PANE_ID"] = pane
         environment["GLINT_AGENT_SOCK"] = socket.path
+        environment.removeValue(forKey: "GLINT_PANE_FILE")
         // Clear any ambient GROK_SESSION_ID from the test runner's env so
         // Claude-path tests don't inherit a real Grok session.
         environment.removeValue(forKey: "GROK_SESSION_ID")

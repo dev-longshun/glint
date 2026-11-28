@@ -1,4 +1,94 @@
 import Foundation
+import Darwin
+
+/// Codex emits OSC 7501 in the TUI, so these states belong to the PTY
+/// displaying the session even when the turn runs in a shared daemon.
+enum CodexProgramStatus: String {
+    case idle = "idle:app=codex"
+    case working = "working:app=codex"
+    case permission = "blocked:app=codex:kind=permission"
+    case question = "blocked:app=codex:kind=question"
+    case auth = "blocked:app=codex:kind=auth"
+    case done = "done:app=codex"
+    case error = "error:app=codex"
+    case clear
+}
+
+/// Reads just the Codex status OSCs from raw PTY output. A read may split a
+/// sequence at any byte. Retain only an in-progress candidate, with a fixed cap.
+final class CodexProgramStatusStream {
+    private static let header = Array("\u{1B}]7501;state=".utf8)
+    private var pending: [UInt8] = []
+
+    func consume(_ bytes: UnsafeBufferPointer<UInt8>, emit: (CodexProgramStatus) -> Void) {
+        guard let base = bytes.baseAddress else { return }
+        let header = Self.header
+        var offset = 0
+        while offset < bytes.count {
+            if pending.isEmpty {
+                let start = base.advanced(by: offset)
+                guard let escape = memchr(start, 0x1B, bytes.count - offset) else { return }
+                offset += UnsafeRawPointer(start).distance(to: UnsafeRawPointer(escape))
+            }
+            let byte = bytes[offset]
+            offset += 1
+            if pending.count < header.count {
+                if byte == header[pending.count] {
+                    pending.append(byte)
+                } else {
+                    restart(at: byte)
+                }
+                continue
+            }
+            if (byte == 0x07 && pending.last != 0x1B) || (byte == 0x5C && pending.last == 0x1B) {
+                if byte == 0x5C { pending.removeLast() }
+                if let status = CodexProgramStatus(rawValue: String(decoding: pending.dropFirst(header.count), as: UTF8.self)) {
+                    emit(status)
+                }
+                pending.removeAll(keepingCapacity: true)
+            } else if pending.last == 0x1B || pending.count >= 96 {
+                let startsNewOSC = pending.last == 0x1B && byte == 0x5D
+                restart(at: byte)
+                if startsNewOSC { pending = [0x1B, 0x5D] }
+            } else {
+                pending.append(byte)
+            }
+        }
+    }
+
+    private func restart(at byte: UInt8) {
+        pending.removeAll(keepingCapacity: true)
+        if byte == 0x1B { pending.append(byte) }
+    }
+}
+
+/// Codex's TUI can put the current thread ID in the terminal title, including
+/// when the TUI sends its work to a shared app server. The server's hooks
+/// carry the full UUID. Some CLI versions truncate its display to 32 chars.
+struct CodexTerminalThread: Equatable {
+    static let titleOption = #"-c 'tui.terminal_title=["thread-id"]'"#
+
+    private let prefix: String
+
+    init?(title: String) {
+        let normalized = title.lowercased()
+        if UUID(uuidString: normalized) != nil {
+            prefix = normalized
+        } else if normalized.hasSuffix("..."), normalized.utf8.count == 32 {
+            let abbreviated = String(normalized.dropLast(3))
+            guard UUID(uuidString: abbreviated + "0000000") != nil else { return nil }
+            prefix = abbreviated
+        } else {
+            return nil
+        }
+    }
+
+    var fullID: String? { prefix.count == 36 ? prefix : nil }
+
+    func matches(_ sessionID: String) -> Bool {
+        UUID(uuidString: sessionID) != nil && sessionID.lowercased().hasPrefix(prefix)
+    }
+}
 
 /// Which CLI agent the pane is running.
 enum PaneAgentKind: String, Codable {
@@ -85,8 +175,7 @@ enum PaneAgentKind: String, Codable {
             return validated.map { "claude \(f)--resume \($0)\n" } ?? "claude \(f)--continue\n"
         case .codex:
             let prefix = codexHome.map { "CODEX_HOME=\(posixShellQuoted($0)) " } ?? ""
-            return validated.map { "\(prefix)codex resume \(f)\($0)\n" }
-                ?? "\(prefix)codex resume \(f)--last\n"
+            return "\(prefix)codex resume \(CodexTerminalThread.titleOption) \(f)\(validated ?? "--last")\n"
         case .opencode:
             return validated.map { "opencode --session \($0)\n" } ?? "opencode --continue\n"
         case .devin:

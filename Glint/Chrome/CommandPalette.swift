@@ -164,11 +164,11 @@ struct CommandPalette: View {
     /// Launchable agents as (display name, command) pairs, with Codex fanned
     /// out across enabled homes (a multi-home row reads "Codex (label)"). Shared
     /// by the New Workspace / New Tab / Split Right launcher loops below.
-    private var agentLaunchOptions: [(name: String, command: String?)] {
+    private var agentLaunchOptions: [(name: String, command: String, codexHome: String?)] {
         AgentLaunchItem.all(codexHomes: codexHomes.homes).compactMap { item in
-            guard item.command != nil else { return nil }
+            guard let command = item.command else { return nil }
             let name = item.tag.map { "\(item.title) (\($0))" } ?? item.title
-            return (name, item.command)
+            return (name, command, item.codexHome)
         }
     }
 
@@ -213,7 +213,7 @@ struct CommandPalette: View {
                 symbol: "plus.square",
                 shortcut: "",
                 tint: actionTint,
-                action: { store.addWorkspace(agentCommand: cmd) }
+                action: { store.addWorkspace(agentCommand: cmd, codexHome: opt.codexHome) }
             ))
         }
 
@@ -280,7 +280,7 @@ struct CommandPalette: View {
                 symbol: "plus.rectangle.on.rectangle",
                 shortcut: "",
                 tint: actionTint,
-                action: { store.newTab(agentCommand: cmd) }
+                action: { store.newTab(agentCommand: cmd, codexHome: opt.codexHome) }
             ))
         }
         // Naming note: the store's `.horizontal` means an HSplit — panes
@@ -311,7 +311,7 @@ struct CommandPalette: View {
                 symbol: "rectangle.split.2x1",
                 shortcut: "",
                 tint: actionTint,
-                action: { store.splitFocused(.horizontal, agentCommand: cmd) }
+                action: { store.splitFocused(.horizontal, agentCommand: cmd, codexHome: opt.codexHome) }
             ))
         }
         items.append(.action(

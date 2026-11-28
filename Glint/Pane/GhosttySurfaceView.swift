@@ -124,6 +124,39 @@ final class GhosttySurfaceView: NSView, NSTextInputClient {
     var remoteHost: String?
     var remotePath: String?
 
+    private var reportedCodexThread: (pid: Int32, thread: CodexTerminalThread)?
+    private var codexStatusStream: CodexProgramStatusStream?
+    private var codexStatus: (pid: Int32, status: CodexProgramStatus)?
+
+    var liveCodexProgramStatus: CodexProgramStatus? {
+        guard let update = codexStatus, update.pid == foregroundProcessID else { return nil }
+        return update.status
+    }
+
+    func acceptCodexProgramStatus(_ status: CodexProgramStatus) -> Bool {
+        guard let pid = foregroundProcessID,
+              WorkspaceStore.agentKind(named: foregroundProcessName() ?? "") == .codex,
+              status != .clear || pid == codexStatus?.pid else { return false }
+        codexStatus = status == .clear ? nil : (pid, status)
+        return true
+    }
+
+    var liveCodexThread: CodexTerminalThread? {
+        guard let identity = reportedCodexThread, identity.pid == foregroundProcessID else { return nil }
+        return identity.thread
+    }
+
+    /// Titles come from the PTY. Bind only while a local Codex CLI is in the
+    /// foreground, and keep the binding scoped to that process and surface.
+    func updateCodexThread(from title: String) -> CodexTerminalThread? {
+        guard let thread = CodexTerminalThread(title: title),
+              let pid = foregroundProcessID,
+              WorkspaceStore.agentKind(named: foregroundProcessName() ?? "") == .codex,
+              reportedCodexThread?.pid != pid || reportedCodexThread?.thread != thread else { return nil }
+        reportedCodexThread = (pid, thread)
+        return thread
+    }
+
     private var scrollbackEnabled: Bool {
         (UserDefaults.standard.object(forKey: "glint.restoreTerminalScrollback") as? Bool) ?? true
     }
@@ -540,9 +573,10 @@ final class GhosttySurfaceView: NSView, NSTextInputClient {
             return
         }
         self.surface = s
+        codexStatusStream = CodexProgramStatusStream()
         ghostty_surface_set_pty_tee_v2_cb(
             s,
-            webRemotePTYTeeCallback,
+            terminalOutputTeeCallback,
             Unmanaged.passUnretained(self).toOpaque()
         )
         focusUpdateGate.reset()
@@ -1196,8 +1230,11 @@ final class GhosttySurfaceView: NSView, NSTextInputClient {
 
         ghostty_surface_set_pty_tee_v2_cb(s, nil, nil)
         cancelPendingWebRemoteSnapshots()
+        reportedCodexThread = nil
         surface = nil
         ghostty_surface_free(s)
+        codexStatusStream = nil
+        codexStatus = nil
         pendingVisibleRedraw = false
         pendingRestoreData = nil
         markedTextValue = NSAttributedString(string: "")
@@ -1524,9 +1561,7 @@ final class GhosttySurfaceView: NSView, NSTextInputClient {
     /// When the comm looks like a version number we fall back to argv[0]
     /// via `KERN_PROCARGS2` so the icon still resolves to the binary name.
     func foregroundProcessName() -> String? {
-        guard let s = surface else { return nil }
-        let pid = ghostty_surface_foreground_pid(s)
-        guard pid > 0 else { return nil }
+        guard let pid = foregroundProcessID else { return nil }
         var info = proc_bsdinfo()
         let size = Int32(MemoryLayout<proc_bsdinfo>.size)
         let result = withUnsafeMutablePointer(to: &info) { ptr -> Int32 in
@@ -1555,10 +1590,14 @@ final class GhosttySurfaceView: NSView, NSTextInputClient {
     /// agent's permission flags whatever alias launched it (`cc` arrives here
     /// as `claude --dangerously-skip-permissions`).
     func foregroundProcessArguments() -> [String]? {
+        guard let pid = foregroundProcessID else { return nil }
+        return Self.processArgv(pid: pid, limit: 64)
+    }
+
+    private var foregroundProcessID: Int32? {
         guard let s = surface else { return nil }
         let pid = ghostty_surface_foreground_pid(s)
-        guard pid > 0 else { return nil }
-        return Self.processArgv(pid: Int32(pid), limit: 64)
+        return pid > 0 ? Int32(pid) : nil
     }
 
     /// Anything matching `^\d+(\.\d+)+` — covers "2.1.169" and friends.
@@ -2752,8 +2791,8 @@ final class GhosttySurfaceView: NSView, NSTextInputClient {
         DispatchQueue.main.async { [weak self] in completion(self?.webRemoteSnapshot()) }
     }
 
-    fileprivate func forwardWebRemoteOutput(
-        _ bytes: UnsafePointer<UInt8>?,
+    fileprivate func handleTerminalOutput(
+        _ bytes: UnsafePointer<UInt8>,
         count: UInt,
         sequence: UInt64
     ) {
@@ -2764,6 +2803,15 @@ final class GhosttySurfaceView: NSView, NSTextInputClient {
             count: count,
             sequence: sequence
         )
+        // Ghostty serializes tee callbacks for a surface. Parse synchronously
+        // while its memory is valid and dispatch only the small status value.
+        guard let stream = codexStatusStream else { return }
+        stream.consume(UnsafeBufferPointer(start: bytes, count: Int(count))) { status in
+            DispatchQueue.main.async { [weak self, weak stream] in
+                guard let self, let stream, self.codexStatusStream === stream else { return }
+                WorkspaceStore.current?.handleCodexProgramStatus(status, from: self)
+            }
+        }
     }
 
     /// Inject a single whitelisted key. Special keys go through
@@ -3130,7 +3178,7 @@ final class GhosttySurfaceView: NSView, NSTextInputClient {
     }
 }
 
-private let webRemotePTYTeeCallback: @convention(c) (
+private let terminalOutputTeeCallback: @convention(c) (
     UnsafeMutableRawPointer?,
     UnsafePointer<CChar>?,
     UInt,
@@ -3139,7 +3187,7 @@ private let webRemotePTYTeeCallback: @convention(c) (
     guard let userData, let bytes else { return }
     let view = Unmanaged<GhosttySurfaceView>.fromOpaque(userData).takeUnretainedValue()
     let unsigned = UnsafeRawPointer(bytes).assumingMemoryBound(to: UInt8.self)
-    view.forwardWebRemoteOutput(unsigned, count: count, sequence: sequence)
+    view.handleTerminalOutput(unsigned, count: count, sequence: sequence)
 }
 
 // MARK: - Terminal scrollback restore (colored snapshot via render_grid_json)

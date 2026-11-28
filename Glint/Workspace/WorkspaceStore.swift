@@ -1944,6 +1944,10 @@ final class WorkspaceStore: ObservableObject {
         }
     }
     private var dockBadgePaneStatuses: [WorkspacePaneKey: PaneAgentStatus] = [:]
+    // A fast SessionStart hook can reach us just before the TUI writes its
+    // title. Keep the latest event briefly until that live pane is known.
+    private var pendingCodexEvents: [String: (info: [AnyHashable: Any], received: Date)] = [:]
+    private static let codexTitleBindingWindow: TimeInterval = 5
 
     private var saveCancellable: AnyCancellable?
     private var gitWatcherCancellable: AnyCancellable?
@@ -2657,17 +2661,76 @@ final class WorkspaceStore: ObservableObject {
 
     // MARK: agent hook events
 
+    func handleCodexProgramStatus(_ status: CodexProgramStatus, from view: GhosttySurfaceView) {
+        guard codexHooksInstalled,
+              let key = surfaceViews.first(where: { $0.value === view })?.key,
+              paneExists(key), view.acceptCodexProgramStatus(status) else { return }
+        let hook: String
+        switch status {
+        case .idle, .clear:
+            if paneAgentState[key]?.status == .justCompleted || paneAgentState[key]?.status == .failed {
+                return
+            }
+            hook = "SessionStart"
+        case .working: hook = "UserPromptSubmit"
+        case .permission: hook = "PermissionRequest"
+        case .question, .auth: hook = "NeedsReply"
+        case .done: hook = "Stop"
+        case .error: hook = "StopFailure"
+        }
+        applyAgentStatusEvent(hook, kind: .codex, key: key, info: [:])
+    }
+
+    func handleCodexTerminalTitle(_ title: String, from view: GhosttySurfaceView) {
+        let previousThread = view.liveCodexThread
+        guard let thread = view.updateCodexThread(from: title),
+              let key = surfaceViews.first(where: { $0.value === view })?.key,
+              let index = workspaces.firstIndex(where: { $0.id == key.workspace }),
+              let pane = workspaces[index].panes[key.pane] else { return }
+
+        // A switch inside the TUI can reuse the foreground PID. Discard the
+        // previous thread's status and restore ID as soon as the title moves.
+        let codex = PaneAgentKind.codex.rawValue
+        if pane.sessionIds[codex].map(thread.matches) != true {
+            workspaces[index].panes[key.pane]?.sessionIds[codex] = thread.fullID
+            if previousThread != nil, paneAgentState[key]?.kind == .codex {
+                paneAgentState.removeValue(forKey: key)
+                clearDockBadge(for: key)
+            }
+        }
+
+        let now = Date()
+        let pending = pendingCodexEvents.filter { id, event in
+            now.timeIntervalSince(event.received) < Self.codexTitleBindingWindow && thread.matches(id)
+        }
+        if pending.count == 1, let (id, event) = pending.first,
+           codexHookTarget(addressedKey: nil, session: id, cwd: nil) == key {
+            pendingCodexEvents.removeValue(forKey: id)
+            handleAgentEvent(event.info)
+        }
+    }
+
     /// Codex's shared app-server can keep the pane environment of the client
-    /// that first started it. Verify against attached CLIs before allowing an
-    /// event to mutate status or persisted resume IDs. A known session wins;
-    /// otherwise only a unique active pane with the event's cwd is safe.
-    private func codexHookTarget(addressedKey: WorkspacePaneKey,
+    /// that first started it or have no Glint address at all. A title from a
+    /// live CLI is stronger evidence than an inherited or persisted address.
+    private func codexHookTarget(addressedKey: WorkspacePaneKey?,
                                  session: String?, cwd: String?) -> WorkspacePaneKey? {
+        if let session {
+            let matches = surfaceViews.compactMap { key, view in
+                view.liveCodexThread?.matches(session) == true ? key : nil
+            }
+            if !matches.isEmpty { return matches.count == 1 ? matches[0] : nil }
+        }
+        // For older reporters and manually launched CLIs, preserve explicit
+        // routing. A session-only report must never use a cwd guess.
+        guard let addressedKey else { return nil }
         var attached: [(key: WorkspacePaneKey, pane: Pane, cwd: String?)] = []
         for workspace in workspaces {
             for pane in workspace.panes.values {
                 let key = WorkspacePaneKey(workspace: workspace.id, pane: pane.id)
                 let view = surfaceViews[key]
+                if let thread = view?.liveCodexThread,
+                   let session, !thread.matches(session) { continue }
                 let process = view?.foregroundProcessName() ?? paneProcesses[key]
                 guard process.flatMap(Self.agentKind(named:)) == .codex else { continue }
                 attached.append((key, pane, view?.currentCwd() ?? pane.workingDirectory))
@@ -2725,21 +2788,36 @@ final class WorkspaceStore: ObservableObject {
 
     /// Translate one hook from the AgentBridge into pane state.
     func handleAgentEvent(_ info: [AnyHashable: Any]?) {
-        guard let info,
-              let paneStr = info["pane"] as? String,
-              let hook = info["hook"] as? String,
-              let addressedKey = Self.parsePaneKey(paneStr) else { return }
+        guard let info, let hook = info["hook"] as? String,
+              let paneStr = info["pane"] as? String else { return }
+        let addressedKey = Self.parsePaneKey(paneStr)
+        guard paneStr.isEmpty || addressedKey != nil else { return }
 
         let explicitKind = (info["agent"] as? String).flatMap(Self.agentKind(named:))
         let key: WorkspacePaneKey
         if explicitKind == .codex {
+            let session = info["session"] as? String
             guard let target = codexHookTarget(
                 addressedKey: addressedKey,
-                session: info["session"] as? String,
+                session: session,
                 cwd: info["cwd"] as? String
-            ) else { return }
+            ) else {
+                if paneStr == "", let session, UUID(uuidString: session) != nil {
+                    let now = Date()
+                    pendingCodexEvents = pendingCodexEvents.filter {
+                        now.timeIntervalSince($0.value.received) < Self.codexTitleBindingWindow
+                    }
+                    if pendingCodexEvents.count >= 32,
+                       let oldest = pendingCodexEvents.min(by: { $0.value.received < $1.value.received }) {
+                        pendingCodexEvents.removeValue(forKey: oldest.key)
+                    }
+                    pendingCodexEvents[session] = (info, now)
+                }
+                return
+            }
             key = target
         } else {
+            guard let addressedKey else { return }
             key = addressedKey
         }
         guard paneExists(key) else { return }
@@ -2776,6 +2854,18 @@ final class WorkspaceStore: ObservableObject {
             workspaces[wsIdx].panes[key.pane]?.sessionIds[resolvedKind.rawValue] = sessionId
         }
 
+        if kind == .codex, codexHooksInstalled,
+           surfaceViews[key]?.liveCodexProgramStatus != nil {
+            // The TUI sees approvals, completion and interruption directly.
+            // Hooks can still distinguish tools/compaction during active work.
+            guard surfaceViews[key]?.liveCodexProgramStatus == .working,
+                  ["PreToolUse", "PostToolUse", "PreCompact"].contains(hook) else { return }
+        }
+        applyAgentStatusEvent(hook, kind: kind, key: key, info: info)
+    }
+
+    private func applyAgentStatusEvent(_ hook: String, kind: PaneAgentKind, key: WorkspacePaneKey,
+                                       info: [AnyHashable: Any]) {
         // Note: we deliberately do NOT force-write paneProcesses here. The
         // surface capture owns that dictionary. Icon/state
         // already prefer paneAgentState (set below), which this event keeps
@@ -2904,6 +2994,7 @@ final class WorkspaceStore: ObservableObject {
         guard let info,
               let paneStr = info["pane"] as? String,
               let key = Self.parsePaneKey(paneStr),
+              !codexHooksInstalled || surfaceViews[key]?.liveCodexProgramStatus == nil,
               var state = paneAgentState[key] else { return }
         switch state.status {
         case .thinking, .tool, .compacting, .needsPermission:
@@ -2936,6 +3027,7 @@ final class WorkspaceStore: ObservableObject {
             }
         }
         guard var state = paneAgentState[key],
+              !codexHooksInstalled || surfaceViews[key]?.liveCodexProgramStatus == nil,
               state.status == .needsPermission else { return }
         let now = Date()
         state.status = .tool
@@ -2962,6 +3054,9 @@ final class WorkspaceStore: ObservableObject {
         for (key, state) in paneAgentState
         where key.workspace == workspaceID && visible.contains(key.pane)
             && (state.status == .justCompleted || state.status == .failed || state.status == .needsReply) {
+            if state.status == .needsReply,
+               let codex = surfaceViews[key]?.liveCodexProgramStatus,
+               codex == .question || codex == .auth { continue }
             paneAgentState[key]?.status = .idle
             paneAgentState[key]?.updatedAt = Date()
         }

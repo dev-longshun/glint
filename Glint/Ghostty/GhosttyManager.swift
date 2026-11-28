@@ -511,6 +511,7 @@ final class GhosttyManager {
                 let title = String(cString: cstr)
                 DispatchQueue.main.async {
                     view.updateRemoteFromTitle(title)
+                    WorkspaceStore.current?.handleCodexTerminalTitle(title, from: view)
                     NotificationCenter.default.post(name: .ghosttyRemoteTitleChanged, object: view)
                 }
             }
