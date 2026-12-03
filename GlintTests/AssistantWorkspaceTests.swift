@@ -31,6 +31,11 @@ final class AssistantWorkspaceTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: agents, encoding: .utf8), AssistantWorkspace.rulesTemplate)
         XCTAssertEqual(try FileManager.default.destinationOfSymbolicLink(atPath: claude.path), "AGENTS.md")
         XCTAssertTrue(FileManager.default.fileExists(atPath: dir.appendingPathComponent(".claude/settings.json").path))
+        let script = dir.appendingPathComponent("bin/save-clipboard-image")
+        XCTAssertEqual(try String(contentsOf: script, encoding: .utf8), AssistantWorkspace.clipboardImageScript)
+        let mode = try FileManager.default.attributesOfItem(atPath: script.path)[.posixPermissions] as? NSNumber
+        XCTAssertEqual(mode?.intValue, 0o755)
+        XCTAssertTrue(AssistantWorkspace.claudeSettingsTemplate.contains("save-clipboard-image"))
 
         try Data("mine".utf8).write(to: agents)
         XCTAssertFalse(try AssistantWorkspace.seedIfNeeded(at: dir))

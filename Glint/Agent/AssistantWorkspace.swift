@@ -17,7 +17,8 @@ enum AssistantWorkspace {
 
     /// Creates `directory` and writes the default rules when neither
     /// `AGENTS.md` nor `CLAUDE.md` exists (a dangling symlink counts as
-    /// existing). `.claude/settings.json` is written only when missing.
+    /// existing). `.claude/settings.json` and `bin/save-clipboard-image` are
+    /// written only when missing.
     /// Returns true when the rules were written.
     @discardableResult
     static func seedIfNeeded(at directory: URL) throws -> Bool {
@@ -36,6 +37,12 @@ enum AssistantWorkspace {
             try fm.createDirectory(at: settings.deletingLastPathComponent(), withIntermediateDirectories: true)
             try Data(claudeSettingsTemplate.utf8).write(to: settings, options: .atomic)
         }
+        let script = directory.appendingPathComponent("bin/save-clipboard-image")
+        if !entryExists(script) {
+            try fm.createDirectory(at: script.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(clipboardImageScript.utf8).write(to: script, options: .atomic)
+            try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        }
         return wrote
     }
 
@@ -44,6 +51,44 @@ enum AssistantWorkspace {
         var info = stat()
         return lstat(url.path, &info) == 0
     }
+
+    /// Saves the clipboard image as a PNG — for screenshots the agent can't
+    /// see as a file path (non-Claude agents, or "it's on the clipboard").
+    static let clipboardImageScript = """
+    #!/bin/sh
+    # Save the image on the clipboard as a PNG under ~/.glint/backlog/assets/.
+    # Usage: save-clipboard-image ~/.glint/backlog/assets/007-1.png
+    set -eu
+    dest="${1:?usage: save-clipboard-image ~/.glint/backlog/assets/NAME.png}"
+    case "$dest" in
+      "$HOME"/.glint/backlog/assets/*.png) ;;
+      *) echo "目标必须是 ~/.glint/backlog/assets/ 下的 .png 文件" >&2; exit 2 ;;
+    esac
+    if [ -e "$dest" ]; then
+      echo "文件已存在，不覆盖：$dest" >&2; exit 2
+    fi
+    mkdir -p "$(dirname "$dest")"
+    tmp="$(mktemp "${TMPDIR:-/tmp}/glint-clipboard.XXXXXX")"
+    if ! osascript - "$tmp" >/dev/null 2>&1 <<'APPLESCRIPT'
+    on run argv
+      set png to the clipboard as «class PNGf»
+      set f to open for access POSIX file (item 1 of argv) with write permission
+      try
+        write png to f
+      on error e
+        close access f
+        error e
+      end try
+      close access f
+    end run
+    APPLESCRIPT
+    then
+      echo "剪贴板里没有图片" >&2; exit 1
+    fi
+    mv "$tmp" "$dest"
+    echo "$dest"
+
+    """
 
     /// Claude Code permission rules. Other agents have no equivalent file;
     /// for them the "don't" list in the rules is the only guard.
@@ -57,6 +102,9 @@ enum AssistantWorkspace {
           "Edit(~/.glint/backlog/**)",
           "Bash(glint panes list)",
           "Bash(glint workspace new:*)",
+          "Bash(~/.glint/assistant/bin/save-clipboard-image:*)",
+          "Bash(cp /private/tmp/claude-:*)",
+          "Bash(mkdir -p ~/.glint/backlog/:*)",
           "Bash(awk:*)",
           "Bash(pbcopy)",
           "Bash(ls:*)",
@@ -126,6 +174,8 @@ enum AssistantWorkspace {
     created: 2026-12-03
     started:              # 开工日期
     workspace:            # 开工后填 glint 返回的 workspace 标识
+    images:               # 截图路径，没有就留空
+      - /Users/me/.glint/backlog/assets/007-1.png
     ---
 
     ## 原话
@@ -151,6 +201,23 @@ enum AssistantWorkspace {
     - **交接提示词**写清楚「要做什么、为什么、我知道的线索」，不规定怎么实现，留空间给开发 Agent 自己判断。用我的口吻写，像我自己直接交代给它。几行到十几行就够
     - 我一次说了好几件事，就拆成几条分别记
 
+    ## 截图
+
+    我描述任务时可能会贴截图。记待办时要立刻把截图存下来，开工时开发 Agent 才看得到：
+
+    - 存到 `~/.glint/backlog/assets/`，命名 `编号-序号.png`（`007-1.png`、`007-2.png`）。存之前先 `mkdir -p ~/.glint/backlog/assets`
+    - 消息里能看到图片的文件路径（比如 `[Image: source: /private/tmp/claude-…/images/1.png]`）：马上 `cp` 过去。那是临时目录，重启就没了
+    - 看不到路径，或者我说「截图在剪贴板里」：运行 `~/.glint/assistant/bin/save-clipboard-image ~/.glint/backlog/assets/007-1.png`。剪贴板里只有最近的一张图
+    - 两种都不行就直说，让我把图片存成文件再告诉你路径
+    - 存好的图片写进待办头部的 `images:`，交接提示词末尾加一节，路径写完整的绝对路径，不要用 `~`：
+
+      ```
+      相关截图（先看一下）：
+      - /Users/me/.glint/backlog/assets/007-1.png
+      ```
+
+    - 回复里说一声存了几张图
+
     ## 控量
 
     **占用**指同时在开发的任务数，上限 2 个，最多一重一轻。算法：
@@ -172,7 +239,7 @@ enum AssistantWorkspace {
     2. `glint workspace new --cwd 项目目录 --name 名字`。名字取「项目-任务」的短形式，比如 `newapi-测速超时`
     3. 把交接提示词复制到剪贴板
     4. 更新待办文件：`status: 进行中`、`started`、`workspace`
-    5. 回复一句：「已新建「newapi-测速超时」，提示词在剪贴板。」
+    5. 回复一句：「已新建「newapi-测速超时」，提示词在剪贴板。」有截图的再加一句：「提示词里附了 N 张截图的路径，开发 Agent 读不了图的话，把这几张拖进去。」
 
     ## 收尾
 
