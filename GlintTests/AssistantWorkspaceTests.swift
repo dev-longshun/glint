@@ -13,12 +13,14 @@ final class AssistantWorkspaceTests: XCTestCase {
     }
 
     private func withAssistantEnabled(_ body: () throws -> Void) rethrows {
-        let key = AssistantWorkspace.enabledKey
-        let old = UserDefaults.standard.object(forKey: key)
-        UserDefaults.standard.set(true, forKey: key)
+        let keys = [AssistantWorkspace.enabledKey, AssistantWorkspace.placementKey]
+        let old = keys.map { UserDefaults.standard.object(forKey: $0) }
+        UserDefaults.standard.set(true, forKey: AssistantWorkspace.enabledKey)
         defer {
-            if let old { UserDefaults.standard.set(old, forKey: key) }
-            else { UserDefaults.standard.removeObject(forKey: key) }
+            for (key, value) in zip(keys, old) {
+                if let value { UserDefaults.standard.set(value, forKey: key) }
+                else { UserDefaults.standard.removeObject(forKey: key) }
+            }
         }
         try body()
     }
@@ -68,7 +70,12 @@ final class AssistantWorkspaceTests: XCTestCase {
             XCTAssertEqual(assistant.panes.values.first?.workingDirectory, dir.standardizedFileURL.path)
             XCTAssertEqual(store.selectedWorkspaceID, second.id, "launch must not steal the selection")
             XCTAssertEqual(store.regularWorkspaces.map(\.id), [first.id, second.id])
-            XCTAssertEqual(store.activeWorkspaces.first?.id, assistant.id)
+            store.assistantPlacement = .top
+            XCTAssertEqual(store.activeWorkspaces.map(\.id), [assistant.id, first.id, second.id])
+            store.assistantPlacement = .aboveBots
+            XCTAssertEqual(store.activeWorkspaces.map(\.id), [first.id, second.id, assistant.id])
+            store.assistantPlacement = .bottom
+            XCTAssertEqual(store.activeWorkspaces.last?.id, assistant.id)
             store.selectWorkspace(at: 0)
             XCTAssertEqual(store.selectedWorkspaceID, first.id, "⌘1 still selects the first regular workspace")
 

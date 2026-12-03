@@ -1,14 +1,29 @@
 import Foundation
 
-/// Fork: the built-in "Assistant" workspace — a plain terminal pinned to the
-/// top of the sidebar, opened at `~/.glint/assistant` on every launch. Glint
+/// Fork: the built-in "Assistant" workspace — a plain terminal kept at a fixed
+/// spot in the sidebar (`AssistantPlacement`), opened at `~/.glint/assistant` on every launch. Glint
 /// starts no agent there; whichever agent the user runs reads the rules in
 /// `AGENTS.md` (`CLAUDE.md` is a symlink to it) and drives Glint through the
 /// `glint` CLI. Glint only seeds the template while no rules file exists, so
 /// the user's edits (kept in git) are never overwritten.
+/// Fork: where the Assistant sits in the sidebar, chosen in Settings →
+/// Assistant. The default keeps it near the bottom of the list, where the
+/// user keeps the workspaces they're working in.
+enum AssistantPlacement: String, CaseIterable {
+    /// Above the main list.
+    case top
+    /// Below the main list, above the "Bots" group.
+    case aboveBots
+    /// Below the "Bots" group.
+    case bottom
+
+    static let standard: AssistantPlacement = .aboveBots
+}
+
 enum AssistantWorkspace {
     static let enabledKey = "glint.assistantEnabled"
     static let externalControlPromptedKey = "glint.assistantExternalControlPrompted"
+    static let placementKey = "glint.assistantPlacement"
 
     static var defaultDirectory: URL {
         FileManager.default.homeDirectoryForCurrentUser

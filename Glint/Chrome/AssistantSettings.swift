@@ -9,11 +9,17 @@ struct AssistantCard: View {
 
     var body: some View {
         SettingsCard("Assistant",
-                     footer: "A plain terminal pinned to the top of the sidebar. Run any agent in it; the rules it follows live in AGENTS.md in its folder, and Glint never overwrites them.") {
+                     footer: "A plain terminal kept in the sidebar. Run any agent in it; the rules it follows live in AGENTS.md in its folder, and Glint never overwrites them.") {
             SettingsRow("Open the Assistant on launch",
                         subtitle: "Turning this off moves the Assistant workspace into the main list.") {
                 Toggle("", isOn: $store.assistantEnabled)
                     .toggleStyle(.switch).labelsHidden()
+            }
+            SettingsDivider()
+            SettingsRow("Position in the sidebar") {
+                GlintDropdown(selection: $store.assistantPlacement,
+                              items: AssistantPlacement.allCases.map { (value: $0, label: Self.label($0)) },
+                              listWidth: 200)
             }
             SettingsDivider()
             SettingsRow("Rules folder", subtitle: "~/.glint/assistant") {
@@ -42,6 +48,14 @@ struct AssistantCard: View {
             }
         }
         .onAppear { backlog.reload() }
+    }
+
+    private static func label(_ placement: AssistantPlacement) -> String {
+        switch placement {
+        case .top: String(localized: "At the top")
+        case .aboveBots: String(localized: "Below workspaces, above bots")
+        case .bottom: String(localized: "At the bottom, below bots")
+        }
     }
 
     private func limitDropdown(_ key: WritableKeyPath<BacklogLimits, Int>, range: ClosedRange<Int>) -> some View {

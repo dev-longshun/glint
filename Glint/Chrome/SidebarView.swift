@@ -59,7 +59,7 @@ struct SidebarView: View {
                 ScrollViewReader { scrollProxy in
                     ScrollView {
                         VStack(spacing: 0) {
-                            assistantSection
+                            if store.assistantPlacement == .top { assistantSection }
                             workspacesSectionHeader(activeCount: filteredRegularWorkspaces.count)
                             VStack(spacing: 6) {
                                 ForEach(filteredRegularWorkspaces) { ws in
@@ -85,7 +85,9 @@ struct SidebarView: View {
                             .padding(.top, 2)
                             .animation(.spring(response: 0.32, dampingFraction: 0.85),
                                        value: filteredRegularWorkspaces.map(\.id))
+                            if store.assistantPlacement == .aboveBots { assistantSection }
                             botsSection
+                            if store.assistantPlacement == .bottom { assistantSection }
                         }
                         .padding(.bottom, 12)
                     }
@@ -218,11 +220,13 @@ struct SidebarView: View {
         filteredWorkspaces(from: store.assistantWorkspace.map { [$0] } ?? [], applySort: false)
     }
 
-    /// Fork: the built-in Assistant workspace, pinned above the main list
-    /// without a header. Not drag-reorderable and no ⌘n badge.
+    /// Fork: the built-in Assistant workspace, shown without a header where
+    /// Settings → Assistant places it (above the main list, above the Bots
+    /// group, or at the very bottom). Not drag-reorderable and no ⌘n badge.
     @ViewBuilder
     private var assistantSection: some View {
         if let ws = filteredAssistantWorkspaces.first {
+            let onTop = store.assistantPlacement == .top
             WorkspaceCard(ws: ws,
                           isDragging: false,
                           shortcutBadge: nil,
@@ -230,8 +234,8 @@ struct SidebarView: View {
                           onReorderEnd: { })
                 .id(ws.id)
                 .padding(.horizontal, 10)
-                .padding(.top, 2)
-                .padding(.bottom, 4)
+                .padding(.top, onTop ? 2 : 6)
+                .padding(.bottom, onTop ? 4 : 0)
         }
     }
 

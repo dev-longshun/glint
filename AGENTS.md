@@ -155,9 +155,10 @@ Glint 是**为 AI 代理打造的 macOS 终端**，底层基于 [Ghostty](https:
    - 用途：仓库外的秘书 Agent（`~/.glint/assistant/CLAUDE.md`，待办存 `~/.glint/backlog/`）靠 `panes list` 判断并行占用、靠 `workspace new` 给待办开工。测试 `ControlBridgeIntegrationTests.testCLICreatesNamedWorkspaceAndListsWorkspaceContext`  
    - 上游若改 `controlListPanes`、ControlBridge 命令表或 CLI 参数解析：保留这些字段和命令  
    - 内置秘书工作区：`Glint/Agent/AssistantWorkspace.swift`（`~/.glint/assistant`，`AGENTS.md` 规则模板 + `CLAUDE.md` 软链 + Claude 权限配置，只在两个规则文件都不存在时写入，绝不覆盖）；`Workspace.isAssistant`（存盘键 `assistant`，只在为真时写）；`WorkspaceStore.ensureAssistantWorkspace`（启动时补建，关掉的重建、归档的恢复，不抢当前选中）、`assistantEnabled` 开关（关闭时取消置顶，移回普通列表）、`promptExternalControlForAssistantIfNeeded`（只问一次）  
-   - 编号：`activeWorkspaces` = 秘书 + `numberedWorkspaces`；⌘1…⌘9 和侧边栏数字角标用 `numberedWorkspaces`，秘书不占编号。`regularWorkspaces` / `botWorkspaces` 都排除秘书  
-   - `AppDelegate.applicationDidFinishLaunching` 里调用，XCTest 下跳过（测试宿主是 Glint.app，否则会碰真实的 `~/.glint/assistant`）；`SidebarView.assistantSection` 置顶、右键隐藏「移到机器人」「归档」；`Glint/Chrome/AssistantSettings.swift` 设置卡片，`SettingsView` 里只有一行挂载；测试 `AssistantWorkspaceTests`  
-   - 上游若改 `activeWorkspaces` / ⌘n 编号、侧边栏列表或启动流程：保留秘书置顶和编号排除  
+   - 位置：`AssistantPlacement`（最上面 / 工作区下面、机器人上面 / 最下面，默认第二种，存 `glint.assistantPlacement`），设置 → 秘书卡片「在侧边栏的位置」里选；`SidebarView` 按它在三处挂 `assistantSection`，`activeWorkspaces` 按同样顺序把秘书插进 `regularWorkspaces` / `botWorkspaces` 之间（⌘⇧] / ⌘⇧[ 切换顺序与侧边栏一致）  
+   - 编号：⌘1…⌘9 和侧边栏数字角标用 `numberedWorkspaces`，秘书不占编号。`regularWorkspaces` / `botWorkspaces` 都排除秘书  
+   - `AppDelegate.applicationDidFinishLaunching` 里调用，XCTest 下跳过（测试宿主是 Glint.app，否则会碰真实的 `~/.glint/assistant`）；`SidebarView.assistantSection` 右键隐藏「移到机器人」「归档」；`Glint/Chrome/AssistantSettings.swift` 设置卡片，`SettingsView` 里只有一行挂载；测试 `AssistantWorkspaceTests`  
+   - 上游若改 `activeWorkspaces` / ⌘n 编号、侧边栏列表或启动流程：保留秘书位置设置和编号排除  
 
 18. **右侧待办面板（秘书待办的审核与开工）**  
    - `Glint/Workspace/Backlog.swift`：`BacklogDocument`（解析 / 改写 `~/.glint/backlog/*.md`，只改 `status` / `weight` / `started` / `workspace` 这几行和「## 交接提示词」一节，其他内容原样保留）、`BacklogLimits`（名额上限存在 `~/.glint/backlog/limits.json`，不放 UserDefaults：秘书 Agent 要读同一份，正式版和 Debug 版也要一致；默认同时 2 个、重 1 个、轻 2 个，设置 → 秘书卡片里改）、`BacklogCapacity`（占用只按「进行中」算，没写轻重按重算）、`BacklogStore`（面板打开时每秒按文件名 + 修改时间 + 大小检查一次，秘书原地改文件也能刷新；开工 = `controlCreateWorkspace` + 复制提示词 + 标进行中；完成 = 移到 `done/`，不覆盖同名文件）  

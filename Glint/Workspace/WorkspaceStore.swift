@@ -1423,6 +1423,15 @@ final class WorkspaceStore: ObservableObject {
         }
     }
 
+    /// Fork: where the Assistant sits in the sidebar (Settings → Assistant).
+    @Published var assistantPlacement: AssistantPlacement =
+        UserDefaults.standard.string(forKey: AssistantWorkspace.placementKey)
+            .flatMap(AssistantPlacement.init(rawValue:)) ?? .standard {
+        didSet {
+            UserDefaults.standard.set(assistantPlacement.rawValue, forKey: AssistantWorkspace.placementKey)
+        }
+    }
+
     @Published var externalControlEnabled: Bool = (UserDefaults.standard.object(forKey: "glint.externalControlEnabled") as? Bool) ?? false {
         didSet {
             UserDefaults.standard.set(externalControlEnabled, forKey: "glint.externalControlEnabled")
@@ -3228,10 +3237,16 @@ final class WorkspaceStore: ObservableObject {
     /// ⌘1…⌘9 and the cycle shortcuts index into this, not `workspaces`,
     /// so the keyboard navigation matches what the user actually sees.
     ///
-    /// Fork: bot workspaces come last, matching the sidebar where the "Bots"
-    /// group sits below the main list.
+    /// Fork: bot workspaces come after the main list, matching the sidebar
+    /// where the "Bots" group sits below it; the Assistant goes wherever
+    /// `assistantPlacement` puts it.
     var activeWorkspaces: [Workspace] {
-        (assistantWorkspace.map { [$0] } ?? []) + numberedWorkspaces
+        let assistant = assistantWorkspace.map { [$0] } ?? []
+        switch assistantPlacement {
+        case .top: return assistant + regularWorkspaces + botWorkspaces
+        case .aboveBots: return regularWorkspaces + assistant + botWorkspaces
+        case .bottom: return regularWorkspaces + botWorkspaces + assistant
+        }
     }
 
     /// Fork: what ⌘1…⌘9 index into — the sidebar order minus the pinned
