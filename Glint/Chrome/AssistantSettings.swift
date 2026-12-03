@@ -5,6 +5,7 @@ import SwiftUI
 /// out of SettingsView.swift so upstream merges only see the one-line mount.
 struct AssistantCard: View {
     @EnvironmentObject var store: WorkspaceStore
+    @ObservedObject private var backlog = BacklogStore.shared
 
     var body: some View {
         SettingsCard("Assistant",
@@ -26,6 +27,34 @@ struct AssistantCard: View {
                     }
                 }
             }
+            SettingsDivider()
+            SettingsRow("To-dos in progress at once",
+                        subtitle: "Starting one past these limits asks first. The Assistant reads the same numbers from ~/.glint/backlog/limits.json.") {
+                limitDropdown(\.total, range: BacklogLimits.totalRange)
+            }
+            SettingsDivider()
+            SettingsRow("Heavy at most") {
+                limitDropdown(\.heavy, range: 0...backlog.limits.total)
+            }
+            SettingsDivider()
+            SettingsRow("Light at most") {
+                limitDropdown(\.light, range: 0...backlog.limits.total)
+            }
         }
+        .onAppear { backlog.reload() }
+    }
+
+    private func limitDropdown(_ key: WritableKeyPath<BacklogLimits, Int>, range: ClosedRange<Int>) -> some View {
+        let binding = Binding<Int>(
+            get: { backlog.limits[keyPath: key] },
+            set: { value in
+                var limits = backlog.limits
+                limits[keyPath: key] = value
+                backlog.setLimits(limits)
+            }
+        )
+        return GlintDropdown(selection: binding,
+                             items: range.map { (value: $0, label: String($0)) },
+                             listWidth: 80)
     }
 }

@@ -4,6 +4,9 @@ import AppKit
 struct ContentView: View {
     @EnvironmentObject var store: WorkspaceStore
     @EnvironmentObject var shortcuts: ShortcutStore
+    /// Fork: right-hand to-do panel (BacklogPanel) and its review card.
+    @AppStorage(BacklogStore.panelOpenKey) private var backlogOpen = false
+    @ObservedObject private var backlogReview = BacklogReviewState.shared
 
     /// Photos-style chrome (glass on): no header band — the terminal runs to
     /// the top of the window and the toolbar floats over it as glass islands.
@@ -81,6 +84,17 @@ struct ContentView: View {
                         )
                 }
             }
+
+            if backlogOpen {
+                // Terminal-colored, not sidebar glass: the panel is drawn as
+                // a TUI and sits on the terminal side of the window.
+                BacklogPanel()
+                    .frame(width: 300)
+                    .overlay(alignment: .leading) {
+                        Rectangle().fill(Theme.divider).frame(width: 1)
+                    }
+                    .transition(.move(edge: .trailing).combined(with: .opacity))
+            }
         }
         .ignoresSafeArea()
         .onAppear { installFieldDismissMonitor() }
@@ -102,6 +116,7 @@ struct ContentView: View {
             }
         }
         .animation(.easeOut(duration: 0.18), value: store.sidebarCollapsed)
+        .animation(.easeOut(duration: 0.18), value: backlogOpen)
         // Backdrop is its OWN layer with a plain fade — kept out of the panel's
         // scale/offset transition so the full-screen dim doesn't slide up and
         // grow with the panel (which read as a jarring "snap" from no dim to
@@ -192,6 +207,14 @@ struct ContentView: View {
         .modalOverlay(isPresented: !store.whatsNewNotes.isEmpty,
                       onDismiss: { store.dismissWhatsNew() }) {
             WhatsNewView(notes: store.whatsNewNotes)
+        }
+        // Fork: to-do prompt review. Click-out does nothing — an edited prompt
+        // must not be lost to a stray click; Cancel / Esc close it.
+        .modalOverlay(isPresented: backlogReview.request != nil, onDismiss: {}) {
+            if let request = backlogReview.request {
+                BacklogReviewView(request: request)
+                    .id(request.itemID)
+            }
         }
         .onAppear {
             // Order matters: evaluate Whats's New *before* the launch focus
@@ -382,6 +405,7 @@ private struct SidebarEdgeDivider: View {
 struct ToolbarHeader: View {
     @EnvironmentObject var store: WorkspaceStore
     @EnvironmentObject var updater: UpdaterController
+    @AppStorage(BacklogStore.panelOpenKey) private var backlogOpen = false
     /// Traffic lights disappear in full screen, so the 78pt gutter we
     /// reserve for them (when the sidebar is collapsed) must collapse too
     /// or the toolbar starts with a dead zone.
@@ -450,6 +474,11 @@ struct ToolbarHeader: View {
                             .fill(Theme.overlay(0.10))
                             .frame(width: 1, height: 16)
                     }
+                }
+                ToolbarIconButton(symbol: "checklist",
+                                  help: backlogOpen ? "Hide To-dos" : "Show To-dos",
+                                  active: backlogOpen) {
+                    backlogOpen.toggle()
                 }
                 ToolbarIconButton(symbol: "command", help: "Command Palette (⌘⇧P)") {
                     store.commandPaletteOpen = true
@@ -1542,6 +1571,7 @@ private struct ToolbarIconButton: View {
     let symbol: String
     let help: LocalizedStringKey
     var fontSize: CGFloat = 15
+    var active = false
     let action: () -> Void
     @State private var hovering = false
 
@@ -1562,7 +1592,7 @@ private struct ToolbarIconButton: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .foregroundStyle(Theme.text3)
+        .foregroundStyle(active ? Theme.accentBright : Theme.text3)
         .help(help)
         .onHover { hovering = $0 }
     }

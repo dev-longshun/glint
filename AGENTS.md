@@ -158,6 +158,14 @@ Glint 是**为 AI 代理打造的 macOS 终端**，底层基于 [Ghostty](https:
    - `AppDelegate.applicationDidFinishLaunching` 里调用，XCTest 下跳过（测试宿主是 Glint.app，否则会碰真实的 `~/.glint/assistant`）；`SidebarView.assistantSection` 置顶、右键隐藏「移到机器人」「归档」；`Glint/Chrome/AssistantSettings.swift` 设置卡片，`SettingsView` 里只有一行挂载；测试 `AssistantWorkspaceTests`  
    - 上游若改 `activeWorkspaces` / ⌘n 编号、侧边栏列表或启动流程：保留秘书置顶和编号排除  
 
+18. **右侧待办面板（秘书待办的审核与开工）**  
+   - `Glint/Workspace/Backlog.swift`：`BacklogDocument`（解析 / 改写 `~/.glint/backlog/*.md`，只改 `status` / `weight` / `started` / `workspace` 这几行和「## 交接提示词」一节，其他内容原样保留）、`BacklogLimits`（名额上限存在 `~/.glint/backlog/limits.json`，不放 UserDefaults：秘书 Agent 要读同一份，正式版和 Debug 版也要一致；默认同时 2 个、重 1 个、轻 2 个，设置 → 秘书卡片里改）、`BacklogCapacity`（占用只按「进行中」算，没写轻重按重算）、`BacklogStore`（面板打开时每秒按文件名 + 修改时间 + 大小检查一次，秘书原地改文件也能刷新；开工 = `controlCreateWorkspace` + 复制提示词 + 标进行中；完成 = 移到 `done/`，不覆盖同名文件）  
+   - 状态「待审核」：秘书新记的待办都是这个状态，不能开工，拖去「待办」/「进行中」会先弹审核卡片  
+   - `Glint/Chrome/BacklogPanel.swift`（终端 TUI 风格：用终端的字体和 ANSI 配色；面板、条目、拖放、右键菜单、`BacklogActions` 超额确认；底下垫 `NoDragSurface`，否则主窗口可按背景拖动，拖条目会带着整个窗口走）、`Glint/Chrome/BacklogReviewView.swift`（审核卡片，点遮罩不关闭，免得改了一半的提示词丢掉）  
+   - `ContentView`：主 HStack 末尾挂面板（宽 300，开关存 `glint.backlogPanelOpen`）、`modalOverlay` 挂审核卡片；`ToolbarHeader` 的「checklist」按钮（`ToolbarIconButton` 多了 `active` 参数）；`GlintApp`「显示」菜单「显示或隐藏待办」  
+   - 秘书规则模板（`AssistantWorkspace.rulesTemplate`）同步：新待办写「待审核」，占用不再根据终端动静猜。测试 `BacklogTests`  
+   - 上游若改 `ContentView` 主布局、工具栏右侧按钮组或「显示」菜单：保留这三处挂点  
+
 ### 同步操作红线
 
 - **禁止**：`git reset --hard upstream/main`、`git checkout upstream/main -- .`、无审查的 `theirs` 全收、把冲突一律选成上游。  
