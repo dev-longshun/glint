@@ -228,4 +228,58 @@ final class BacklogTests: XCTestCase {
         let moved = try String(contentsOf: done.appendingPathComponent("007-a-2.md"), encoding: .utf8)
         XCTAssertTrue(moved.contains("status: 完成"))
     }
+
+    func testAddWritesATodoInTheUsersOwnWordsWithTheNextNumber() throws {
+        let dir = try directory()
+        let done = dir.appendingPathComponent("done", isDirectory: true)
+        try FileManager.default.createDirectory(at: done, withIntermediateDirectories: true)
+        try Data(sample.utf8).write(to: dir.appendingPathComponent("007-a.md"))
+        try Data("x".utf8).write(to: done.appendingPathComponent("011-old.md"))
+        let backlog = BacklogStore(directory: dir)
+        backlog.reload()
+        XCTAssertEqual(backlog.highestNumber(), 11, "done/ counts too")
+
+        let day = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-03T04:00:00Z"))
+        let item = try backlog.add(title: "  修一下: 拖动 #3 ", project: "/Users/me/Program/glint",
+                                   weight: .light, text: "\n拖动时窗口跟着走\n第二行\n", today: day).get()
+        XCTAssertEqual(item.id, "012-glint-修一下-拖动-3.md")
+        XCTAssertEqual(item.workspaceName, "glint-修一下-拖动-3")
+        XCTAssertEqual(item.number, 12)
+        XCTAssertEqual(item.title, "修一下: 拖动 #3", "quoted title reads back exactly")
+        XCTAssertEqual(item.project, "/Users/me/Program/glint")
+        XCTAssertEqual(item.weight, .light)
+        XCTAssertEqual(item.status, .todo, "the user's own words skip review")
+        XCTAssertEqual(item.created, BacklogStore.dayString(day))
+        XCTAssertEqual(item.prompt, "拖动时窗口跟着走\n第二行", "prompt is the text as typed")
+        XCTAssertEqual(item.original, item.prompt)
+        let saved = try String(contentsOf: item.url, encoding: .utf8)
+        XCTAssertTrue(saved.contains(BacklogDocument.manualNote))
+
+        let bare = try backlog.add(title: "小改动", project: "/p/x", weight: .heavy, text: "  ").get()
+        XCTAssertEqual(bare.prompt, "小改动", "empty text falls back to the title")
+        XCTAssertEqual(bare.number, 13)
+        XCTAssertEqual(backlog.add(title: " ", project: "/p/x", weight: .light, text: "t"), .failure(.emptyTitle))
+    }
+
+    func testAddSkipsANumberTakenAtTheSameMomentAndNeverOverwrites() throws {
+        let dir = try directory()
+        let backlog = BacklogStore(directory: dir)
+        let taken = dir.appendingPathComponent(BacklogDocument.fileName(number: 1, project: "/p/x", title: "同名"))
+        // The Assistant wrote #1 between our scan and our write.
+        try Data("theirs".utf8).write(to: taken)
+        let item = try backlog.add(title: "同名", project: "/p/x", weight: .light, text: "", firstNumber: 1).get()
+        XCTAssertEqual(item.number, 2)
+        XCTAssertEqual(try String(contentsOf: taken, encoding: .utf8), "theirs")
+    }
+
+    func testSlugAndQuotingRoundTrip() throws {
+        XCTAssertEqual(BacklogDocument.slug(" a/b: c*d  e_f ", limit: 20), "ab-cd-e-f")
+        XCTAssertEqual(BacklogDocument.slug("---", limit: 5), "")
+        XCTAssertEqual(BacklogDocument.fileName(number: 3, project: "/", title: "?"), "003-待办.md")
+        for title in ["plain", "a: b", "\"引号\" 和 \\", "- 开头", "#1 修"] {
+            let text = BacklogDocument.newDocument(number: 1, title: title, project: "/p", weight: .light,
+                                                   text: "", created: "2026-12-03")
+            XCTAssertEqual(try BacklogDocument.parse(text).fields["title"], title, title)
+        }
+    }
 }

@@ -103,7 +103,24 @@ enum BacklogDocument {
     static func unquote(_ value: String) -> String {
         guard value.count >= 2, let first = value.first, let last = value.last,
               (first == "\"" && last == "\"") || (first == "'" && last == "'") else { return value }
-        return String(value.dropFirst().dropLast())
+        let inner = String(value.dropFirst().dropLast())
+        if first == "'" { return inner.replacingOccurrences(of: "''", with: "'") }
+        // YAML double-quoted: undo the two escapes `yamlScalar` writes.
+        var out = ""
+        var escaping = false
+        for ch in inner {
+            if escaping {
+                out.append(ch == "\"" || ch == "\\" ? ch : "\\")
+                if ch != "\"" && ch != "\\" { out.append(ch) }
+                escaping = false
+            } else if ch == "\\" {
+                escaping = true
+            } else {
+                out.append(ch)
+            }
+        }
+        if escaping { out.append("\\") }
+        return out
     }
 
     static func parse(_ text: String) throws -> Parsed {
@@ -214,6 +231,85 @@ enum BacklogDocument {
             original: parsed.original,
             prompt: parsed.prompt
         )
+    }
+}
+
+// MARK: - Writing a new to-do by hand
+
+extension BacklogDocument {
+    /// Goes in 备注 so the Assistant knows the prompt is the user's own
+    /// words and leaves it alone.
+    static let manualNote = "在 Glint 待办面板里手动添加，提示词就是我自己写的，不用改写。"
+
+    /// `007-glint-修拖动.md`: the same `编号-项目-任务` shape the Assistant
+    /// uses, so the workspace opened from it is named `glint-修拖动`.
+    static func fileName(number: Int, project: String, title: String) -> String {
+        let projectPart = slug((project as NSString).lastPathComponent, limit: 16)
+        let titlePart = slug(title, limit: 20)
+        let parts = [projectPart, titlePart.isEmpty ? "待办" : titlePart].filter { !$0.isEmpty }
+        return String(format: "%03d", number) + "-" + parts.joined(separator: "-") + ".md"
+    }
+
+    /// File-name-safe, dash-separated, at most `limit` characters.
+    static func slug(_ text: String, limit: Int) -> String {
+        let banned = CharacterSet(charactersIn: "/\\:*?\"<>|#`'")
+            .union(.controlCharacters).union(.newlines)
+        var out = ""
+        for scalar in text.unicodeScalars {
+            if banned.contains(scalar) { continue }
+            if CharacterSet.whitespaces.contains(scalar) || scalar == "_" {
+                if !out.isEmpty, !out.hasSuffix("-") { out.append("-") }
+            } else {
+                out.unicodeScalars.append(scalar)
+            }
+        }
+        let trimmed = String(out.trimmingCharacters(in: CharacterSet(charactersIn: "-.")).prefix(limit))
+        return trimmed.trimmingCharacters(in: CharacterSet(charactersIn: "-."))
+    }
+
+    /// Front matter plus 原话 / 备注 / 交接提示词. The text the user typed is
+    /// both the original words and the prompt; an empty text uses the title.
+    static func newDocument(number: Int, title: String, project: String, weight: BacklogWeight,
+                            text: String, created: String) -> String {
+        let oneLineTitle = title.components(separatedBy: .newlines).joined(separator: " ")
+            .trimmingCharacters(in: .whitespaces)
+        let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let prompt = body.isEmpty ? oneLineTitle : body
+        return """
+        ---
+        id: \(number)
+        title: \(yamlScalar(oneLineTitle))
+        project: \(yamlScalar(project))
+        weight: \(weight.rawValue)
+        status: \(BacklogStatus.todo.rawValue)
+        created: \(created)
+        started:
+        workspace:
+        images:
+        ---
+
+        \(originalHeading)
+
+        \(prompt)
+
+        ## 备注
+
+        \(manualNote)
+
+        \(promptHeading)
+
+        \(prompt)
+
+        """
+    }
+
+    /// Quote a value only when a YAML reader would misread it bare.
+    static func yamlScalar(_ value: String) -> String {
+        let risky = value.contains(": ") || value.contains(" #") || value.hasSuffix(":")
+            || value.first.map { "\"'[]{}&*!|>%@`,#-?".contains($0) } == true
+        guard risky else { return value }
+        return "\"" + value.replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"") + "\""
     }
 }
 
@@ -464,6 +560,58 @@ final class BacklogStore: ObservableObject {
         }
         reload()
         return true
+    }
+
+    // MARK: Adding
+
+    /// Largest number among the to-dos here and in done/, from the
+    /// `007-` file-name prefix the Assistant and the panel both use.
+    func highestNumber() -> Int {
+        let fm = FileManager.default
+        let dirs = [directory, directory.appendingPathComponent("done", isDirectory: true)]
+        let names = dirs.flatMap { (try? fm.contentsOfDirectory(atPath: $0.path)) ?? [] }
+        return names.compactMap { name -> Int? in
+            guard name.lowercased().hasSuffix(".md") else { return nil }
+            return Int(name.prefix(while: { $0.isASCII && $0.isNumber }))
+        }.max() ?? 0
+    }
+
+    enum AddError: Error, Equatable {
+        case emptyTitle
+        case writeFailed
+    }
+
+    /// Write a to-do the user typed into the panel: straight to 待办 (their
+    /// own words need no review). Never overwrites: if the Assistant took
+    /// the same number a moment ago, the next one is used.
+    func add(title: String, project: String, weight: BacklogWeight, text: String,
+             today: Date = Date(), firstNumber: Int? = nil) -> Result<BacklogItem, AddError> {
+        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty else { return .failure(.emptyTitle) }
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        } catch {
+            return .failure(.writeFailed)
+        }
+        var number = firstNumber ?? highestNumber() + 1
+        for _ in 0..<20 {
+            let url = directory.appendingPathComponent(
+                BacklogDocument.fileName(number: number, project: project, title: title))
+            let document = BacklogDocument.newDocument(number: number, title: title, project: project,
+                                                       weight: weight, text: text, created: Self.dayString(today))
+            do {
+                try Data(document.utf8).write(to: url, options: .withoutOverwriting)
+            } catch CocoaError.fileWriteFileExists {
+                number += 1
+                continue
+            } catch {
+                return .failure(.writeFailed)
+            }
+            reload()
+            guard let item = item(id: url.lastPathComponent) else { return .failure(.writeFailed) }
+            return .success(item)
+        }
+        return .failure(.writeFailed)
     }
 
     // MARK: Starting

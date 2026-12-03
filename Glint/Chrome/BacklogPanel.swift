@@ -75,16 +75,25 @@ struct BacklogPanel: View {
             HStack(spacing: 6) {
                 Text("To-dos").font(tui.bold)
                 Spacer()
+                TUIButton(verbatim: "+ " + String(localized: "New"), help: "Add a to-do yourself", primary: true) {
+                    BacklogReviewState.shared.compose()
+                }
                 TUIButton(verbatim: "Finder", help: "Show in Finder") { backlog.reveal(nil) }
                 TUIButton(verbatim: "✕", help: "Hide To-dos") { panelOpen = false }
             }
+            // The notice floats over the capacity line instead of adding a
+            // line, so nothing below shifts when it comes and goes.
             capacityLine
-            if let notice = backlog.notice {
-                Text(verbatim: "✓ \(notice)")
-                    .foregroundStyle(TUIStyle.ansi(10))
-                    .fixedSize(horizontal: false, vertical: true)
-                    .transition(.opacity)
-            }
+                .opacity(backlog.notice == nil ? 1 : 0)
+                .overlay(alignment: .leading) {
+                    if let notice = backlog.notice {
+                        Text(verbatim: "✓ \(notice)")
+                            .foregroundStyle(TUIStyle.ansi(10))
+                            .lineLimit(2)
+                            .minimumScaleFactor(0.8)
+                            .transition(.opacity)
+                    }
+                }
         }
         .padding(.horizontal, 12)
         .padding(.top, 16)
@@ -391,6 +400,11 @@ private struct BacklogRow: View {
     private var actions: some View {
         HStack(spacing: 6) {
             Spacer()
+            // Expanded: copy without opening a workspace, for when the work
+            // happens in a terminal that's already open.
+            if expanded, item.status != .review {
+                TUICopyButton { item.prompt }
+            }
             switch item.status {
             case .review:
                 TUIButton("Review Prompt", primary: true) {
@@ -583,6 +597,41 @@ struct TUIButton: View {
             .buttonStyle(.plain)
             .onHover { hovering = $0 }
         if let help { button.help(help) } else { button }
+    }
+}
+
+/// `[Copy Prompt]` that turns into `[✓ Copied]` for two seconds instead of
+/// posting a notice. Keeps the wider label's width so neighbours stay put.
+struct TUICopyButton: View {
+    let text: () -> String
+    @State private var copied = false
+    @State private var token = 0
+    @State private var hovering = false
+
+    var body: some View {
+        let tint = copied ? TUIStyle.ansi(10) : TUIStyle.fg
+        let idle = Text(verbatim: "[") + Text("Copy Prompt") + Text(verbatim: "]")
+        let done = Text(verbatim: "[✓ ") + Text("Copied") + Text(verbatim: "]")
+        Button {
+            BacklogStore.copyToPasteboard(text())
+            token += 1
+            let mine = token
+            copied = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                if token == mine { copied = false }
+            }
+        } label: {
+            ZStack(alignment: .leading) {
+                idle.opacity(copied ? 0 : 1)
+                if copied { done }
+            }
+            .foregroundStyle(hovering ? Theme.bgPane : tint)
+            .padding(.horizontal, 1)
+            .background(hovering ? tint : Color.clear)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
     }
 }
 

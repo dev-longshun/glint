@@ -15,12 +15,43 @@ final class BacklogReviewState: ObservableObject {
     }
 
     @Published var request: Request?
+    /// The "new to-do" card is open.
+    @Published var composing = false
 
     func open(_ item: BacklogItem, mode: Mode) {
+        composing = false
         request = Request(itemID: item.id, mode: item.status == .review ? .review : mode)
     }
 
-    func close() { request = nil }
+    func compose() {
+        request = nil
+        composing = true
+    }
+
+    /// Unsaved work survives a click outside the card: reopening the same
+    /// to-do (or the new-to-do card) picks it up again. Kept in memory only,
+    /// and not `@Published`, so typing doesn't re-render ContentView.
+    struct ComposeDraft {
+        var title = ""
+        var text = ""
+        var project: String?
+        var weight: BacklogWeight = .light
+    }
+    var promptDrafts: [String: String] = [:]
+    var composeDraft: ComposeDraft?
+
+    /// Click outside the card: close, keep any draft.
+    func close() {
+        request = nil
+        composing = false
+    }
+
+    /// Cancel / Esc, or saved: close and drop the draft.
+    func discard() {
+        if let id = request?.itemID { promptDrafts[id] = nil }
+        if composing { composeDraft = nil }
+        close()
+    }
 }
 
 /// Fork: centered card for reading the user's original words next to the
@@ -35,6 +66,7 @@ struct BacklogReviewView: View {
     @State private var draft = ""
     @State private var loaded = false
     @State private var failed = false
+    @FocusState private var editorFocused: Bool
 
     private var item: BacklogItem? { backlog.item(id: request.itemID) }
     private var edited: Bool { loaded && draft.trimmingCharacters(in: .whitespacesAndNewlines) != (item?.prompt ?? "") }
@@ -52,7 +84,7 @@ struct BacklogReviewView: View {
                 Text("This to-do is gone. It may have been moved or deleted.")
                     .foregroundStyle(TUIStyle.dim)
                     .padding(18)
-                HStack { Spacer(); TUIButton("Close") { BacklogReviewState.shared.close() } }
+                HStack { Spacer(); TUIButton("Close") { BacklogReviewState.shared.discard() } }
                     .padding([.horizontal, .bottom], 18)
             }
         }
@@ -74,8 +106,11 @@ struct BacklogReviewView: View {
         .shadow(color: Color.black.opacity(0.45), radius: 24, y: 10)
         .environment(\.tuiStyle, tui)
         .onAppear {
-            draft = item?.prompt ?? ""
+            draft = BacklogReviewState.shared.promptDrafts[request.itemID] ?? item?.prompt ?? ""
             loaded = true
+        }
+        .onChange(of: draft) { _, _ in
+            BacklogReviewState.shared.promptDrafts[request.itemID] = edited ? draft : nil
         }
     }
 
@@ -118,8 +153,11 @@ struct BacklogReviewView: View {
                 if edited {
                     (Text(verbatim: "* ") + Text("Edited")).foregroundStyle(TUIStyle.heavy)
                 }
+                Spacer()
+                TUICopyButton { promptToCopy }
             }
             TextEditor(text: $draft)
+                .focused($editorFocused)
                 .font(tui.font)
                 .foregroundStyle(TUIStyle.fg)
                 .scrollContentBackground(.hidden)
@@ -153,14 +191,17 @@ struct BacklogReviewView: View {
 
     private func footer(_ item: BacklogItem) -> some View {
         HStack(spacing: 10) {
-            Text("Only the handoff prompt section is saved; the rest of the file is left as is.")
+            Text("Only the handoff prompt section is saved. Click outside to close; your edits stay until you cancel.")
                 .foregroundStyle(TUIStyle.dimmer)
                 .lineLimit(2)
             Spacer()
-            TUIButton(verbatim: "Esc " + String(localized: "Cancel")) { BacklogReviewState.shared.close() }
+            TUIButton(verbatim: "Esc " + String(localized: "Cancel")) { BacklogReviewState.shared.discard() }
                 .keyboardShortcut(.cancelAction)
             if request.mode == .review {
-                TUIButton("Approve") { approve(item, start: false) }
+                // ↩ approves only while the cursor isn't in the prompt, where
+                // it has to stay a newline.
+                TUIButton(verbatim: "↩ " + String(localized: "Approve")) { approve(item, start: false) }
+                    .keyboardShortcut(editorFocused ? nil : .defaultAction)
                 TUIButton(verbatim: "⌘↩ " + String(localized: "Approve and Start"), primary: true) {
                     approve(item, start: true)
                 }
@@ -174,9 +215,15 @@ struct BacklogReviewView: View {
         .padding(.vertical, 12)
     }
 
+    /// What's in the editor now, saved or not.
+    private var promptToCopy: String {
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? (item?.prompt ?? "") : text
+    }
+
     private func approve(_ item: BacklogItem, start: Bool) {
         guard backlog.approve(item, prompt: draft) else { failed = true; return }
-        BacklogReviewState.shared.close()
+        BacklogReviewState.shared.discard()
         if start, let fresh = backlog.item(id: item.id) {
             // Let the card leave before a capacity alert can appear.
             DispatchQueue.main.async { BacklogActions.requestStart(fresh, store: store) }
@@ -185,7 +232,234 @@ struct BacklogReviewView: View {
 
     private func save(_ item: BacklogItem) {
         guard !edited || backlog.savePrompt(item, draft) else { failed = true; return }
-        BacklogReviewState.shared.close()
+        BacklogReviewState.shared.discard()
+    }
+}
+
+/// Fork: a to-do the user writes themselves — usually something small. What
+/// they type is the prompt, word for word; it skips review and lands in 待办.
+struct BacklogNewView: View {
+    @EnvironmentObject var store: WorkspaceStore
+    @ObservedObject private var backlog = BacklogStore.shared
+
+    @State private var title = ""
+    @State private var text = ""
+    @State private var project: String?
+    @State private var weight: BacklogWeight = .light
+    @State private var failed = false
+    @FocusState private var titleFocused: Bool
+
+    private func keepDraft() {
+        let blank = title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        BacklogReviewState.shared.composeDraft = blank ? nil
+            : .init(title: title, text: text, project: project, weight: weight)
+    }
+
+    private var canAdd: Bool {
+        !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && project != nil
+    }
+
+    var body: some View {
+        let tui = TUIStyle(store: store, delta: 0)
+        VStack(alignment: .leading, spacing: 0) {
+            form(tui)
+            TUIRule()
+            footer
+        }
+        .font(tui.font)
+        .foregroundStyle(TUIStyle.fg)
+        .frame(width: 640)
+        .background(Theme.bgPane)
+        .background(NoDragSurface())
+        .overlay(Rectangle().strokeBorder(TUIStyle.dim, lineWidth: 1))
+        .overlay(alignment: .topLeading) {
+            (Text(verbatim: " ") + Text("New To-do") + Text(verbatim: " "))
+                .font(tui.bold)
+                .foregroundStyle(BacklogStyle.color(.doing))
+                .background(Theme.bgPane)
+                .offset(x: 14, y: -9)
+        }
+        .shadow(color: Color.black.opacity(0.45), radius: 24, y: 10)
+        .environment(\.tuiStyle, tui)
+        .onAppear {
+            if let saved = BacklogReviewState.shared.composeDraft {
+                title = saved.title
+                text = saved.text
+                project = saved.project
+                weight = saved.weight
+            } else {
+                project = Self.currentProject(store) ?? knownProjects.first
+            }
+            titleFocused = true
+        }
+        .onChange(of: title) { _, _ in keepDraft() }
+        .onChange(of: text) { _, _ in keepDraft() }
+        .onChange(of: project) { _, _ in keepDraft() }
+        .onChange(of: weight) { _, _ in keepDraft() }
+    }
+
+    private func form(_ tui: TUIStyle) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            label("Title")
+            TextField("", text: $title)
+                .textFieldStyle(.plain)
+                .font(tui.font)
+                .focused($titleFocused)
+                .onSubmit { add(start: false) }
+                .padding(.horizontal, 6)
+                .padding(.vertical, 5)
+                .overlay(Rectangle().strokeBorder(TUIStyle.link.opacity(0.8), lineWidth: 1))
+
+            HStack(spacing: 8) {
+                label("What to do")
+                Text("Copied as is when you start. Leave empty to use the title.")
+                    .foregroundStyle(TUIStyle.dimmer)
+            }
+            .padding(.top, 6)
+            TextEditor(text: $text)
+                .font(tui.font)
+                .foregroundStyle(TUIStyle.fg)
+                .scrollContentBackground(.hidden)
+                .padding(6)
+                .frame(height: 150)
+                .overlay(Rectangle().strokeBorder(TUIStyle.dim, lineWidth: 1))
+
+            HStack(spacing: 8) {
+                label("Project")
+                projectMenu
+            }
+            .padding(.top, 6)
+            if project == nil {
+                Text("Pick the folder the new workspace opens in.")
+                    .foregroundStyle(TUIStyle.warn)
+            }
+
+            HStack(spacing: 14) {
+                label("Light or heavy")
+                radio(.light)
+                radio(.heavy)
+            }
+            .padding(.top, 2)
+
+            if failed {
+                (Text(verbatim: "✗ ") + Text("Couldn't save the file. Check it in Finder."))
+                    .foregroundStyle(TUIStyle.warn)
+            }
+        }
+        .padding(.horizontal, 18)
+        .padding(.top, 20)
+        .padding(.bottom, 14)
+    }
+
+    private var projectMenu: some View {
+        Menu {
+            ForEach(knownProjects, id: \.self) { path in
+                Button { project = path } label: { Text(verbatim: Self.menuLabel(path)) }
+            }
+            if !knownProjects.isEmpty { Divider() }
+            Button("Choose Folder…") { chooseFolder() }
+        } label: {
+            (Text(verbatim: "[") + projectLabel + Text(verbatim: " ▾]"))
+                .foregroundStyle(TUIStyle.fg)
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help(project ?? "")
+    }
+
+    private var projectLabel: Text {
+        if let project { return Text(verbatim: Self.menuLabel(project)) }
+        return Text("Choose…")
+    }
+
+    private func radio(_ value: BacklogWeight) -> some View {
+        Button {
+            weight = value
+        } label: {
+            (Text(verbatim: weight == value ? "(•) " : "( ) ") + Text(BacklogStyle.weightLabel(value)))
+                .foregroundStyle(weight == value ? BacklogStyle.weightColor(value) : TUIStyle.dim)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func label(_ text: LocalizedStringKey) -> some View {
+        Text(text).foregroundStyle(TUIStyle.ansi(12))
+    }
+
+    private var footer: some View {
+        HStack(spacing: 10) {
+            Text("↩ in the title adds it. Your words go in as they are.")
+                .foregroundStyle(TUIStyle.dimmer)
+                .lineLimit(2)
+            Spacer()
+            TUIButton(verbatim: "Esc " + String(localized: "Cancel")) { BacklogReviewState.shared.discard() }
+                .keyboardShortcut(.cancelAction)
+            TUIButton("Add") { add(start: false) }
+                .opacity(canAdd ? 1 : 0.4)
+            TUIButton(verbatim: "⌘↩ " + String(localized: "Add and Start"), primary: true) { add(start: true) }
+                .keyboardShortcut(.return, modifiers: .command)
+                .opacity(canAdd ? 1 : 0.4)
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 12)
+    }
+
+    // MARK: Projects
+
+    /// Current workspace first, then the projects other to-dos use.
+    private var knownProjects: [String] {
+        var seen = Set<String>()
+        let candidates = [Self.currentProject(store), project].compactMap { $0 }
+            + backlog.items.compactMap(\.project)
+        return candidates.filter { seen.insert($0).inserted }
+    }
+
+    /// The selected workspace's repo (or worktree) folder, else its focused
+    /// pane's folder. The Assistant's own folder is never a project.
+    static func currentProject(_ store: WorkspaceStore) -> String? {
+        guard let ws = store.selectedWorkspace, !ws.isAssistant else { return nil }
+        let cwd = (ws.selectedTab?.focusedPane).flatMap { ws.panes[$0]?.workingDirectory }
+            ?? ws.panes.values.compactMap(\.workingDirectory).first
+        guard let path = ws.source.gitPath ?? cwd, !path.isEmpty else { return nil }
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        return path == home || path == "/" ? nil : path
+    }
+
+    private static func menuLabel(_ path: String) -> String {
+        let name = (path as NSString).lastPathComponent
+        let parent = ((path as NSString).deletingLastPathComponent as NSString).abbreviatingWithTildeInPath
+        return "\(name)  \(parent)"
+    }
+
+    private func chooseFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.prompt = String(localized: "Choose")
+        if let project { panel.directoryURL = URL(fileURLWithPath: project) }
+        if panel.runModal() == .OK, let url = panel.url { project = url.path }
+    }
+
+    // MARK: Saving
+
+    private func add(start: Bool) {
+        guard canAdd, let project else { return }
+        switch backlog.add(title: title, project: project, weight: weight, text: text) {
+        case let .success(item):
+            BacklogReviewState.shared.discard()
+            if start {
+                DispatchQueue.main.async { BacklogActions.requestStart(item, store: store) }
+            } else {
+                backlog.flash(item.number.map { String(localized: "Added #\($0).") } ?? String(localized: "Added."))
+            }
+        case .failure:
+            failed = true
+        }
     }
 }
 

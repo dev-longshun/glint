@@ -208,13 +208,18 @@ struct ContentView: View {
                       onDismiss: { store.dismissWhatsNew() }) {
             WhatsNewView(notes: store.whatsNewNotes)
         }
-        // Fork: to-do prompt review. Click-out does nothing — an edited prompt
-        // must not be lost to a stray click; Cancel / Esc close it.
-        .modalOverlay(isPresented: backlogReview.request != nil, onDismiss: {}) {
+        // Fork: to-do prompt review. Click-out closes but keeps an edited
+        // prompt as a draft for next time; Cancel / Esc throw it away.
+        .modalOverlay(isPresented: backlogReview.request != nil,
+                      onDismiss: { BacklogReviewState.shared.close() }) {
             if let request = backlogReview.request {
                 BacklogReviewView(request: request)
                     .id(request.itemID)
             }
+        }
+        .modalOverlay(isPresented: backlogReview.composing,
+                      onDismiss: { BacklogReviewState.shared.close() }) {
+            BacklogNewView()
         }
         .onAppear {
             // Order matters: evaluate Whats's New *before* the launch focus
