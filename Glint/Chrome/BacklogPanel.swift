@@ -12,7 +12,12 @@ struct BacklogPanel: View {
     @AppStorage(BacklogStore.panelOpenKey) private var panelOpen = false
     @State private var expanded: Set<String> = []
     @State private var collapsed: Set<BacklogStatus> = [.parked]
-    @State private var dropTarget: BacklogStatus?
+    /// Drop board: while a drag is over the list, the list is swapped for
+    /// five equal-height targets so nothing resizes under the pointer.
+    @State private var listTargeted = false
+    @State private var zoneTargeted: BacklogStatus?
+    @State private var boardShown = false
+    @State private var boardHide: DispatchWorkItem?
 
     private var groups: [BacklogStatus] { [.review, .doing, .todo, .parked] }
 
@@ -32,6 +37,17 @@ struct BacklogPanel: View {
                 }
                 .padding(.vertical, 10)
             }
+            .opacity(boardShown ? 0 : 1)
+            // Catch-all target: only its hover matters, it switches the list
+            // to the drop board. Drops land on the board's zones.
+            .dropDestination(for: String.self) { _, _ in false } isTargeted: { on in
+                listTargeted = on
+                updateBoard()
+            }
+            .overlay {
+                if boardShown { dropBoard(tui).transition(.opacity) }
+            }
+            .animation(.easeOut(duration: 0.12), value: boardShown)
             TUIRule()
             Text("Drag cards between groups · Right-click for more")
                 .foregroundStyle(TUIStyle.dim)
@@ -126,6 +142,58 @@ struct BacklogPanel: View {
         .padding(.horizontal, 12)
     }
 
+    // MARK: Drop board
+
+    private var boardZones: [BacklogStatus] { [.review, .doing, .todo, .parked, .done] }
+
+    private func dropBoard(_ tui: TUIStyle) -> some View {
+        VStack(spacing: 0) {
+            ForEach(boardZones, id: \.self) { status in
+                DropZone(status: status,
+                         count: status == .done ? nil : items(status).count,
+                         targeted: zoneTargeted == status)
+                    .dropDestination(for: String.self) { ids, _ in
+                        drop(ids, on: status)
+                    } isTargeted: { on in
+                        if on { zoneTargeted = status } else if zoneTargeted == status { zoneTargeted = nil }
+                        updateBoard()
+                    }
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Theme.bgPane.opacity(store.terminalOpacity))
+    }
+
+    /// Show the board while the pointer is over the list or any zone. Moving
+    /// from the list onto the board briefly reports neither, so hiding waits
+    /// a beat instead of flickering.
+    private func updateBoard() {
+        boardHide?.cancel()
+        if listTargeted || zoneTargeted != nil {
+            if !boardShown { boardShown = true }
+            return
+        }
+        let work = DispatchWorkItem { boardShown = false }
+        boardHide = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: work)
+    }
+
+    private func drop(_ ids: [String], on status: BacklogStatus) -> Bool {
+        boardHide?.cancel()
+        boardShown = false
+        zoneTargeted = nil
+        guard let id = ids.first, let item = backlog.item(id: id) else { return false }
+        // Out of the drop callback first: moving may raise an alert or the
+        // review card.
+        DispatchQueue.main.async {
+            if status == .done { backlog.markDone(item) }
+            else { BacklogActions.move(item, to: status, store: store) }
+        }
+        return true
+    }
+
     // MARK: Groups
 
     private func items(_ status: BacklogStatus) -> [BacklogItem] {
@@ -135,12 +203,11 @@ struct BacklogPanel: View {
     @ViewBuilder
     private func group(_ status: BacklogStatus, _ tui: TUIStyle) -> some View {
         let list = items(status)
-        let targeted = dropTarget == status
-        // Review only shows when something waits (or a drag hovers it); the
-        // others always show so they can take a drop.
-        if status != .review || !list.isEmpty || targeted {
+        // Review only shows when something waits; drops go through the
+        // drop board, which always has a review zone.
+        if status != .review || !list.isEmpty {
             VStack(alignment: .leading, spacing: 2) {
-                groupHeader(status, count: list.count, targeted: targeted, tui)
+                groupHeader(status, count: list.count, tui)
                 if !collapsed.contains(status) {
                     ForEach(list) { item in
                         BacklogRow(item: item,
@@ -148,8 +215,6 @@ struct BacklogPanel: View {
                                    toggleExpanded: { toggle(item.id) })
                     }
                 }
-                // A drag over the group only turns its header blue; no
-                // "drop here" line.
                 if list.isEmpty && !collapsed.contains(status) {
                     (Text(verbatim: "┄┄ ") + Text("Empty") + Text(verbatim: " ┄┄"))
                         .foregroundStyle(TUIStyle.dimmer)
@@ -157,23 +222,15 @@ struct BacklogPanel: View {
                         .padding(.vertical, 4)
                 }
             }
-            .contentShape(Rectangle())
-            .dropDestination(for: String.self) { ids, _ in
-                guard let id = ids.first, let item = backlog.item(id: id) else { return false }
-                BacklogActions.move(item, to: status, store: store)
-                return true
-            } isTargeted: { on in
-                if on { dropTarget = status } else if dropTarget == status { dropTarget = nil }
-            }
         }
     }
 
-    private func groupHeader(_ status: BacklogStatus, count: Int, targeted: Bool, _ tui: TUIStyle) -> some View {
+    private func groupHeader(_ status: BacklogStatus, count: Int, _ tui: TUIStyle) -> some View {
         HStack(spacing: 6) {
             Text(verbatim: collapsed.contains(status) ? "▸" : "▾").foregroundStyle(TUIStyle.dim)
             Text(BacklogStyle.title(status))
                 .font(tui.bold)
-                .foregroundStyle(targeted ? TUIStyle.link : BacklogStyle.color(status))
+                .foregroundStyle(BacklogStyle.color(status))
             Text(verbatim: "\(count)").foregroundStyle(TUIStyle.dim)
             Spacer()
         }
@@ -379,6 +436,42 @@ private struct BacklogRow: View {
         }
         Divider()
         Button("Show in Finder") { backlog.reveal(item) }
+    }
+}
+
+// MARK: - Drop zone
+
+/// One equal-height target on the drop board.
+private struct DropZone: View {
+    @Environment(\.tuiStyle) private var tui
+    let status: BacklogStatus
+    let count: Int?
+    let targeted: Bool
+
+    var body: some View {
+        VStack(spacing: 4) {
+            HStack(spacing: 7) {
+                Text(verbatim: BacklogStyle.glyph(status))
+                    .foregroundStyle(targeted ? TUIStyle.link : BacklogStyle.color(status))
+                Text(BacklogStyle.title(status))
+                    .font(tui.bold)
+                    .foregroundStyle(targeted ? TUIStyle.link : TUIStyle.fg)
+                if let count {
+                    Text(verbatim: "\(count)").foregroundStyle(TUIStyle.dim)
+                }
+            }
+            if status == .done {
+                Text("Moves the file to done/").foregroundStyle(TUIStyle.dim)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(targeted ? Theme.current.selectionBg.opacity(0.18) : Color.clear)
+        .overlay(Rectangle().strokeBorder(targeted ? TUIStyle.link : TUIStyle.dimmer,
+                                          lineWidth: targeted ? 1.5 : 1))
+        // Padding sits inside the hit area so the zones tile the board with
+        // no dead gaps between them.
+        .padding(.vertical, 3)
+        .contentShape(Rectangle())
     }
 }
 

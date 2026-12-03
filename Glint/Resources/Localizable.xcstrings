@@ -9320,6 +9320,17 @@
           }
         }
       }
+    },
+    "Moves the file to done/": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文件移到 done/"
+          }
+        }
+      }
     }
   },
   "version": "1.0"
