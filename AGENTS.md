@@ -148,6 +148,12 @@ Glint 是**为 AI 代理打造的 macOS 终端**，底层基于 [Ghostty](https:
    - 仓库外约定：`~/.claude/channels/tgbots/api-env.sh` 每次起 Claude 前重读 `api.env`，解析规则要和 `BotAPIConfig(parsing:)` 一致（`BotAPIConfigTests`）；`pkill` 用 POSIX ERE，只转义 ERE 元字符（`NSRegularExpression.escapedPattern` 会转义 `/`，不能用）  
    - 上游若改侧边栏右键菜单：保留这一项  
 
+17. **秘书 Agent 用的控制命令**  
+   - `Glint/Workspace/WorkspaceStore.swift`：`controlListPanes` 额外返回 `workspace` / `workspaceName` / `bot` / `archived` / `selected` / `hibernated` / `agentKind` / `agentSince`；`controlCreateWorkspace`（总是新建，不走同目录去重）、从 `openFolderWorkspace` 拆出的 `appendFolderWorkspace`  
+   - `Glint/Agent/ControlBridge.swift`：`workspace-new` 命令（需要 token）；`CLI/main.swift`：`glint workspace new --cwd DIR [--name NAME]`  
+   - 用途：仓库外的秘书 Agent（`~/.glint/assistant/CLAUDE.md`，待办存 `~/.glint/backlog/`）靠 `panes list` 判断并行占用、靠 `workspace new` 给待办开工。测试 `ControlBridgeIntegrationTests.testCLICreatesNamedWorkspaceAndListsWorkspaceContext`  
+   - 上游若改 `controlListPanes`、ControlBridge 命令表或 CLI 参数解析：保留这些字段和命令  
+
 ### 同步操作红线
 
 - **禁止**：`git reset --hard upstream/main`、`git checkout upstream/main -- .`、无审查的 `theirs` 全收、把冲突一律选成上游。  

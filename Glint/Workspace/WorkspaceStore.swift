@@ -3577,13 +3577,44 @@ final class WorkspaceStore: ObservableObject {
                 var entry: [String: Any] = [
                     "pane": "\(ws.id.uuidString):\(pane.id.value)",
                     "title": pane.title,
+                    // Fork: workspace context so a helper agent can tell which
+                    // project each pane belongs to and how many are busy.
+                    "workspace": ws.id.uuidString,
+                    "workspaceName": ws.displayName,
+                    "bot": ws.isBot,
+                    "archived": ws.archived,
+                    "selected": ws.id == selectedWorkspaceID,
+                    "hibernated": hibernatedAgentPanes.contains(key),
                 ]
                 if let cwd = pane.workingDirectory { entry["cwd"] = cwd }
-                if let st = paneAgentState[key] { entry["agent"] = st.status.rawValue }
+                if let st = paneAgentState[key] {
+                    entry["agent"] = st.status.rawValue
+                    entry["agentKind"] = st.kind.rawValue
+                    entry["agentSince"] = ISO8601DateFormatter().string(from: st.turnStartedAt)
+                }
                 out.append(entry)
             }
         }
         return out
+    }
+
+    /// Fork: `glint workspace new` — always appends a fresh workspace at `cwd`
+    /// (no folder dedupe: a task gets its own workspace even when the project
+    /// already has one), names it, and switches to it.
+    func controlCreateWorkspace(cwd: String, name: String?) -> Result<(workspace: UUID, pane: String), WorkspaceControlError> {
+        guard let directory = WebRemoteProjectPath.resolveExistingDirectory(cwd) else {
+            return .failure(.invalidPath)
+        }
+        let trimmed = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard trimmed.count <= 100 else { return .failure(.badRequest) }
+        let wsID = appendFolderWorkspace(directory)
+        if !trimmed.isEmpty { renameWorkspace(wsID, to: trimmed) }
+        return .success((wsID, "\(wsID.uuidString):0"))
+    }
+
+    enum WorkspaceControlError: String, Error {
+        case invalidPath = "invalid-path"
+        case badRequest = "bad-request"
     }
 
     func controlSendText(pane: String, text: String, enter: Bool) -> String? {
@@ -4375,6 +4406,12 @@ final class WorkspaceStore: ObservableObject {
             if addTabIfExisting { newTab(cwd: directory) }
             return workspaceID
         }
+        return appendFolderWorkspace(directory)
+    }
+
+    /// New workspace at `directory`, named after the folder; upgraded to
+    /// `.localRepo` once git reports the repo root.
+    private func appendFolderWorkspace(_ directory: String) -> UUID {
         let dirName = (directory as NSString).lastPathComponent
         let wsID = appendWorkspace(cwd: directory, source: .plain,
                                    name: dirName.isEmpty ? String(localized: "New workspace") : dirName)

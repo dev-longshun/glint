@@ -12,7 +12,8 @@ import Security
 ///     >> {"cmd":"send-text","pane":"…","text":"yes","enter":true,"token":"…"}
 ///     >> {"cmd":"send-key","pane":"…","keys":["down","enter"],"token":"…"}
 ///     >> {"cmd":"read-text","pane":"…","scrollback":true,"maxLines":1000,"token":"…"}
-///     >> {"cmd":"list"}   << {"ok":true,"panes":[{"pane":…,"title":…,"cwd":…,"agent":…}]}
+///     >> {"cmd":"list"}   << {"ok":true,"panes":[{"pane":…,"title":…,"cwd":…,"agent":…,"workspaceName":…}]}
+///     >> {"cmd":"workspace-new","cwd":"/path","name":"…","token":"…"}  << {"ok":true,"workspace":…,"pane":…}
 ///
 /// Auth is **stateless**: each command carries an optional `token`; the
 /// server validates per-line. Terminal read/write commands (`read-text`, `send-*`) require a
@@ -316,6 +317,19 @@ final class ControlBridge {
                 response = store.controlSendKeys(pane: pane, keys: keys)
                     .map(Self.errorResponse) ?? Self.okResponse([:])
 
+            case "workspace-new":
+                // Fork: lets a helper agent open a named workspace for a task.
+                guard let cwd = obj["cwd"] as? String, !cwd.isEmpty, cwd.count <= 4096,
+                      obj["name"] == nil || obj["name"] is String else {
+                    response = Self.errorResponse("bad-request"); return
+                }
+                switch store.controlCreateWorkspace(cwd: cwd, name: obj["name"] as? String) {
+                case let .success(created):
+                    response = Self.okResponse(["workspace": created.workspace.uuidString,
+                                                "pane": created.pane])
+                case let .failure(error): response = Self.errorResponse(error.rawValue)
+                }
+
             default:
                 response = Self.errorResponse("unknown-cmd")
             }
@@ -334,6 +348,7 @@ final class ControlBridge {
 
     static func requiresToken(for command: String) -> Bool {
         command == "send-text" || command == "send-key" || command == "read-text"
+            || command == "workspace-new"
     }
 
     static func readTextMaxLines(_ value: Any?) -> Int? {
@@ -406,6 +421,7 @@ enum ControlCLIIntegration {
             + "\(command) pane read PANE --scrollback --max-lines 1000\n"
             + "\(command) pane send PANE --text 'pwd' --enter\n"
             + "\(command) pane key PANE down enter\n"
+            + "\(command) workspace new --cwd DIR --name NAME\n"
             + "```\n\n"
             + String(localized: "After input, read the terminal again to verify the result. Ordinary reads and input preserve local workspace selection. Use pane focus PANE only when explicitly asked to switch local focus. External control must be enabled in Glint Settings; if access is unavailable, report that instead of bypassing the switch. The CLI reads its token locally; never print or copy the token.")
     }

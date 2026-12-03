@@ -123,6 +123,68 @@ final class ControlBridgeIntegrationTests: XCTestCase {
         XCTAssertEqual(store.selectedWorkspaceID, target.id)
     }
 
+    /// Fork: helper-agent commands — workspace context in `list`, named
+    /// workspace creation, token requirement and path validation.
+    func testCLICreatesNamedWorkspaceAndListsWorkspaceContext() async throws {
+        let root = try directory()
+        let project = root.appendingPathComponent("proj-项目", isDirectory: true)
+        try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+        let store = WorkspaceStore(activity: PaneActivityStore())
+        var local = Workspace.fresh(name: "Local", accentHex: "5E5CE6", symbol: "L")
+        local.isBot = true
+        store.workspaces = [local]
+        store.selectedWorkspaceID = local.id
+        let localPane = try XCTUnwrap(local.selectedTab?.focusedPane)
+        store.paneAgentState[.init(workspace: local.id, pane: localPane)] =
+            PaneAgentState(kind: .claude, status: .tool, updatedAt: Date())
+        let bridge = ControlBridge(runDirectory: root, isEnabled: { true })
+        bridge.start()
+        defer { bridge.stop() }
+        let prefix = ["--socket", bridge.socketPath]
+
+        let created = try await cli(prefix + ["workspace", "new", "--cwd", project.path, "--name", "测速超时"])
+        XCTAssertEqual(created.status, 0, created.error)
+        let response = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(created.output.utf8)) as? [String: Any])
+        let wsID = try XCTUnwrap((response["workspace"] as? String).flatMap(UUID.init(uuidString:)))
+        XCTAssertEqual(response["pane"] as? String, "\(wsID.uuidString):0")
+        let ws = try XCTUnwrap(store.workspaces.first { $0.id == wsID })
+        XCTAssertEqual(ws.displayName, "测速超时")
+        XCTAssertEqual(store.selectedWorkspaceID, wsID)
+        XCTAssertEqual(ws.panes.values.first?.workingDirectory, project.standardizedFileURL.path)
+
+        // Same folder again: a second workspace, not a tab on the first.
+        let again = try await cli(prefix + ["workspace", "new", "--cwd", project.path])
+        XCTAssertEqual(again.status, 0, again.error)
+        XCTAssertEqual(store.workspaces.count, 3)
+
+        let listed = try await cli(prefix + ["panes", "list"])
+        XCTAssertEqual(listed.status, 0, listed.error)
+        let panes = try XCTUnwrap((try JSONSerialization.jsonObject(with: Data(listed.output.utf8)) as? [String: Any])?["panes"] as? [[String: Any]])
+        let botEntry = try XCTUnwrap(panes.first { $0["workspace"] as? String == local.id.uuidString })
+        XCTAssertEqual(botEntry["bot"] as? Bool, true)
+        XCTAssertEqual(botEntry["agentKind"] as? String, "claude")
+        XCTAssertEqual(botEntry["agent"] as? String, PaneAgentStatus.tool.rawValue)
+        XCTAssertNotNil(botEntry["agentSince"] as? String)
+        let newEntry = try XCTUnwrap(panes.first { $0["workspace"] as? String == wsID.uuidString })
+        XCTAssertEqual(newEntry["workspaceName"] as? String, "测速超时")
+        XCTAssertEqual(newEntry["bot"] as? Bool, false)
+
+        let missing = try await cli(prefix + ["workspace", "new", "--cwd", root.appendingPathComponent("nope").path])
+        XCTAssertEqual(missing.status, 1)
+        XCTAssertTrue(missing.error.contains("Directory does not exist"), missing.error)
+        let usage = try await cli(prefix + ["workspace", "new", "--name", "x"])
+        XCTAssertEqual(usage.status, 2)
+
+        let path = bridge.socketPath
+        let unauthorized = try await Task.detached { () throws -> [String: Any] in
+            let fd = try Self.connect(path)
+            defer { close(fd) }
+            return try Self.exchange(fd, ["cmd": "workspace-new", "cwd": "/tmp"])
+        }.value
+        XCTAssertEqual(unauthorized["error"] as? String, "unauthorized")
+        XCTAssertEqual(store.workspaces.count, 3)
+    }
+
     func testOffSwitchAndRestartRevokeEveryCommandAndOldConnections() async throws {
         let root = try directory()
         let store = WorkspaceStore(activity: PaneActivityStore())
@@ -145,14 +207,15 @@ final class ControlBridgeIntegrationTests: XCTestCase {
 
         // This is the dispatch-side switch guard, independently of unlinking.
         enabled = false
-        for command in ["list", "focus", "read-text", "send-text", "send-key"] {
+        for command in ["list", "focus", "read-text", "send-text", "send-key", "workspace-new"] {
             let response = try await Task.detached {
                 try Self.exchange(connection, ["cmd": command, "pane": handle, "text": "blocked",
-                                               "keys": ["enter"], "token": oldToken])
+                                               "keys": ["enter"], "cwd": "/tmp", "token": oldToken])
             }.value
             XCTAssertEqual(response["error"] as? String, "disabled", command)
         }
         XCTAssertEqual(store.selectedWorkspaceID, local.id)
+        XCTAssertEqual(store.workspaces.count, 2)
         XCTAssertFalse(store.isWorkspaceRemotelyControlled(target.id))
         bridge.stop()
         XCTAssertFalse(FileManager.default.fileExists(atPath: path))
@@ -285,6 +348,7 @@ final class ControlBridgeIntegrationTests: XCTestCase {
         let release = ControlCLIIntegration.agentInstructions(executable: binary, debug: false)
         XCTAssertTrue(debug.contains("Glint'\\''s App.app"))
         XCTAssertTrue(debug.contains("--debug panes list"))
+        XCTAssertTrue(release.contains("workspace new --cwd DIR"))
         XCTAssertTrue(release.contains("pane read PANE"))
         XCTAssertFalse(release.contains("--debug"))
         XCTAssertFalse(debug.contains("control.token"))

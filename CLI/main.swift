@@ -11,6 +11,7 @@ Usage / 用法:
   glint [--debug | --socket PATH] pane send PANE --text TEXT [--enter]
   glint [--debug | --socket PATH] pane key PANE KEY [KEY ...]
   glint [--debug | --socket PATH] pane focus PANE
+  glint [--debug | --socket PATH] workspace new --cwd DIR [--name NAME]
   glint install [--directory DIR]
   glint uninstall [--directory DIR]
   glint --help
@@ -31,6 +32,8 @@ Read defaults to viewport, max 1000 lines (allowed: 1–10000).
 Keys / 按键: enter, return, esc, escape, tab, space, up, down, left, right, A-Z, a-z, 0-9.
 Reads and input keep local focus; only explicit focus switches workspace.
 读取和输入不切换本地工作区，只有显式 focus 才切换。
+workspace new always opens a new workspace at DIR and switches to it.
+workspace new 总是在 DIR 新建一个工作区并切换过去。
 Install creates ~/.local/bin/glint; add ~/.local/bin to PATH if needed.
 安装创建 ~/.local/bin/glint 链接；必要时将 ~/.local/bin 加入 PATH。
 Reinstall is refused; uninstall removes only this CLI's link.
@@ -78,6 +81,29 @@ private func parse(_ arguments: [String], socketPath: String) throws -> Invocati
     var args = arguments[...]
     if Array(args) == ["panes", "list"] {
         return Invocation(socketPath: socketPath, request: ["cmd": "list"])
+    }
+    if args.count >= 2, args.prefix(2).elementsEqual(["workspace", "new"]) {
+        args.removeFirst(2)
+        var request: [String: Any] = ["cmd": "workspace-new"]
+        var seen = Set<String>()
+        while let option = args.first {
+            args.removeFirst()
+            guard seen.insert(option).inserted else { throw CLIError("Repeated option / 重复选项: \(option)", code: 2) }
+            guard let value = args.first, !value.isEmpty else {
+                throw CLIError("\(option) requires a value / 需要参数值", code: 2)
+            }
+            args.removeFirst()
+            switch option {
+            case "--cwd":
+                let expanded = (value as NSString).expandingTildeInPath
+                request["cwd"] = expanded.hasPrefix("/") ? expanded
+                    : URL(fileURLWithPath: expanded, relativeTo: URL(fileURLWithPath: FileManager.default.currentDirectoryPath)).path
+            case "--name": request["name"] = value
+            default: throw CLIError("Unknown workspace option / 未知工作区选项: \(option)", code: 2)
+            }
+        }
+        guard request["cwd"] != nil else { throw CLIError("--cwd is required / 必须指定 --cwd", code: 2) }
+        return Invocation(socketPath: socketPath, request: request)
     }
     guard args.count >= 3, args.removeFirst() == "pane" else {
         throw CLIError("Expected a command; use glint --help / 请输入命令，使用 glint --help 查看用法", code: 2)
@@ -196,7 +222,7 @@ private func transact(_ invocation: Invocation) throws -> [String: Any] {
         }
     }
     var request = invocation.request
-    if ["send-text", "send-key", "read-text"].contains(request["cmd"] as? String ?? "") {
+    if ["send-text", "send-key", "read-text", "workspace-new"].contains(request["cmd"] as? String ?? "") {
         request["token"] = try readControlToken(socketPath: invocation.socketPath)
     }
     var payload = try JSONSerialization.data(withJSONObject: request, options: [.sortedKeys])
@@ -244,7 +270,8 @@ private func run() throws {
     let socketPath = try parseSocketOptions(&remaining)
     let args = Array(remaining)
     let helpPrefixes = [[], ["panes"], ["pane"], ["pane", "read"], ["pane", "send"],
-                        ["pane", "key"], ["pane", "focus"], ["install"], ["uninstall"]]
+                        ["pane", "key"], ["pane", "focus"], ["workspace"], ["workspace", "new"],
+                        ["install"], ["uninstall"]]
     if args.isEmpty || args == ["help"]
         || (args.last == "--help" && helpPrefixes.contains(Array(args.dropLast()))) {
         print(help)
@@ -282,6 +309,9 @@ private func run() throws {
         let error = response["error"] as? String ?? "unknown-error"
         if error == "pane-requires-local-open" {
             throw CLIError("Open this terminal in Glint first (or explicitly use pane focus PANE), then retry. Pending history, startup and agent restoration require a local view. / 请先在 Glint 中打开此终端（或明确使用 pane focus PANE），再重试；待恢复历史、待启动和 agent 恢复命令须先在本地视图中处理。")
+        }
+        if error == "invalid-path" {
+            throw CLIError("Directory does not exist / 目录不存在: \(invocation.request["cwd"] as? String ?? "")")
         }
         throw CLIError("Glint rejected the command / Glint 拒绝命令: \(error)")
     }
