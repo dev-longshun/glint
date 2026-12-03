@@ -52,6 +52,10 @@ enum AssistantWorkspace {
             try fm.createDirectory(at: settings.deletingLastPathComponent(), withIntermediateDirectories: true)
             try Data(claudeSettingsTemplate.utf8).write(to: settings, options: .atomic)
         }
+        let memory = directory.appendingPathComponent("memory.md")
+        if !entryExists(memory) {
+            try Data(memoryTemplate.utf8).write(to: memory, options: .atomic)
+        }
         let script = directory.appendingPathComponent("bin/save-clipboard-image")
         if !entryExists(script) {
             try fm.createDirectory(at: script.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -105,6 +109,26 @@ enum AssistantWorkspace {
 
     """
 
+    /// The agent's own notes: where projects live, what the user calls
+    /// them, habits the user asked it to keep. The agent rewrites this file
+    /// as the user corrects it (the rules file stays the user's).
+    static let memoryTemplate = """
+    # 秘书的记忆
+
+    > 秘书自己维护，只记我说过或确认过的事，一条一行。我也可以直接改这个文件。
+
+    ## 项目根目录
+
+    我的项目一般放在这些目录下面（还没告诉你时为空）。
+
+    ## 项目
+
+    我的叫法 → 路径（怎么和名字相近的区分）。
+
+    ## 我的习惯
+
+    """
+
     /// Claude Code permission rules. Other agents have no equivalent file;
     /// for them the "don't" list in the rules is the only guard.
     static let claudeSettingsTemplate = """
@@ -115,6 +139,7 @@ enum AssistantWorkspace {
           "Glob",
           "Grep",
           "Edit(~/.glint/backlog/**)",
+          "Edit(~/.glint/assistant/memory.md)",
           "Bash(glint panes list)",
           "Bash(glint workspace new:*)",
           "Bash(~/.glint/assistant/bin/save-clipboard-image:*)",
@@ -123,12 +148,15 @@ enum AssistantWorkspace {
           "Bash(awk:*)",
           "Bash(pbcopy)",
           "Bash(ls:*)",
+          "Bash(grep:*)",
           "Bash(mv ~/.glint/backlog/:*)",
           "Bash(date:*)"
         ],
         "deny": [
           "Edit(~/Desktop/**)",
           "Edit(~/.claude/**)",
+          "Edit(~/.glint/assistant/AGENTS.md)",
+          "Edit(~/.glint/assistant/CLAUDE.md)",
           "Bash(glint pane send:*)",
           "Bash(glint pane key:*)",
           "Bash(git commit:*)",
@@ -175,6 +203,16 @@ enum AssistantWorkspace {
     - 报「External control」或「外部控制」→ 让我去 Glint 设置 → 终端 → 外部控制里打开
     - 报「Expected a command」或 `unknown-cmd` → Glint 版本太旧，不支持建工作区。改为告诉我项目目录和建议的名字，让我自己建，提示词照样复制
 
+    ## 记忆：`memory.md`
+
+    同目录下的 `memory.md` 是你的记忆，记我说过、确认过的事：项目在哪、我怎么称呼它们、我的习惯。有了它，同样的话我不用说第二遍。
+
+    - 每次被叫到先读一遍 `memory.md`
+    - 我纠正你，或者说「以后都……」「我的项目一般在……」「xx 指的是……」→ 马上改 `memory.md`，回复一行「记住了：……」
+    - 只记我说过或确认过的，你的推测不写进去。新说法和旧的冲突，用新的替换旧的，不要两条并存
+    - 一条一行，保持简短；改的时候只动相关的那几行
+    - 自己目录里你只能改 `memory.md`。本文件（`AGENTS.md`）是规则，由我来改；你觉得规则该改，跟我说
+
     ## 待办面板
 
     Glint 右侧有个待办面板（工具栏的清单按钮打开），读写的就是下面这些待办文件。我会在面板里审核提示词、拖动卡片改状态、点「开工」，所以：
@@ -218,7 +256,11 @@ enum AssistantWorkspace {
 
     ## 怎么记
 
-    - **判断项目**：看我提到的名字，对照 `glint panes list` 里各工作区的 `cwd`，或者到我放项目的目录下 `ls` 一下。实在分不清再问我一句
+    - **判断项目**：按顺序找，找到就停
+      1. `memory.md` 的「项目」里有这个叫法 → 直接用
+      2. 在 `memory.md` 记的项目根目录下按名字找：`ls -d 根目录/*/ 根目录/*/*/ | grep -iE '关键词'`。关键词要容忍横线和大小写（newapi 写成 `new.?api`）。也可以对照 `glint panes list` 里各工作区的 `cwd`
+      3. 只找到一个 → 直接用，并在「项目」里加一行
+      4. 找到好几个，或者一个都没有 → 列出候选问我一句。我答了就记进「项目」，同一个叫法以后不再问
     - **判断轻重**：我说了就按我说的。没说就按经验判断：一两个小时能搞定的小修小改算轻，要设计、要跨多个模块、要反复调试的算重。判断后写进回复里，方便我纠正
     - **不去读代码**，除非我让你「看看大概在哪」
     - **交接提示词**写清楚「要做什么、为什么、我知道的线索」，不规定怎么实现，留空间给开发 Agent 自己判断。用我的口吻写，像我自己直接交代给它。几行到十几行就够

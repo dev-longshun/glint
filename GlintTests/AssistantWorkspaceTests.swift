@@ -39,9 +39,16 @@ final class AssistantWorkspaceTests: XCTestCase {
         XCTAssertEqual(mode?.intValue, 0o755)
         XCTAssertTrue(AssistantWorkspace.claudeSettingsTemplate.contains("save-clipboard-image"))
 
+        let memory = dir.appendingPathComponent("memory.md")
+        XCTAssertEqual(try String(contentsOf: memory, encoding: .utf8), AssistantWorkspace.memoryTemplate)
+        XCTAssertTrue(AssistantWorkspace.claudeSettingsTemplate.contains("Edit(~/.glint/assistant/memory.md)"))
+        XCTAssertTrue(AssistantWorkspace.rulesTemplate.contains("memory.md"))
+
         try Data("mine".utf8).write(to: agents)
+        try Data("remembered".utf8).write(to: memory)
         XCTAssertFalse(try AssistantWorkspace.seedIfNeeded(at: dir))
         XCTAssertEqual(try String(contentsOf: agents, encoding: .utf8), "mine")
+        XCTAssertEqual(try String(contentsOf: memory, encoding: .utf8), "remembered", "the agent's notes are never reset")
     }
 
     func testSeedLeavesExistingClaudeOnlyLayoutAndSettingsAlone() throws {
