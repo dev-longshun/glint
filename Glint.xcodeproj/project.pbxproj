@@ -71,7 +71,9 @@
 		7D07A40DF6411A613624827A /* PaneSurfaceRepresentable.swift in Sources */ = {isa = PBXBuildFile; fileRef = 16137B405E48DBE262A15B6D /* PaneSurfaceRepresentable.swift */; };
 		7E6DBB055150A4D140351EB6 /* symbols-nerd-font-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = 5627A3DA0ADBDC6194E2D7A7 /* symbols-nerd-font-LICENSE.txt */; };
 		7FC12666816053BEB64079CB /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 050E267AE14712D4D6633B4F /* Theme.swift */; };
+		8035FD46989977D6B701231B /* AssistantSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF784ECC0ED4E2A988731FE1 /* AssistantSettings.swift */; };
 		80C9187503230DFF69389EFE /* InlineSuggestionInstaller.swift in Sources */ = {isa = PBXBuildFile; fileRef = 98BBD4C70C8DC534304294C9 /* InlineSuggestionInstaller.swift */; };
+		8142B16930A9C320109F8C5F /* AssistantWorkspace.swift in Sources */ = {isa = PBXBuildFile; fileRef = 91E58893D4002EA983ED55CE /* AssistantWorkspace.swift */; };
 		81532B36FEC3039B8EAD9CB1 /* AgentKindResolutionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4EEF00CBEF45A9D60423A207 /* AgentKindResolutionTests.swift */; };
 		8AC6F6DB6CB18E5D65F3042D /* TelegramConfirmSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC52789A66AF3AEBB7B57483 /* TelegramConfirmSettings.swift */; };
 		91EBD3E387ECCF8A23A410F8 /* LidAwakeSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D8FFF31B1FED3DAEB6EC8C6 /* LidAwakeSettings.swift */; };
@@ -114,6 +116,7 @@
 		E9DB92D63BAB21359153A525 /* AgyHookInstallerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C82B0F532B8B13AB895CE778 /* AgyHookInstallerTests.swift */; };
 		EAC3EE05466931E8AAF620D2 /* WebRemoteProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = 943254F613D20C4F0941EFA6 /* WebRemoteProtocol.swift */; };
 		ED46CD7A6E09551A775AD3B8 /* PaneAgentKindTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EBCC04C19D745AA867D961FD /* PaneAgentKindTests.swift */; };
+		EE473EEC7AACCE547C8716B1 /* AssistantWorkspaceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 26DD44B8092508DBC4DAA0F6 /* AssistantWorkspaceTests.swift */; };
 		EE6D05AB1D935F502865ABDA /* crypto-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = 2C85E16653B066382F22FEDD /* crypto-LICENSE.txt */; };
 		EF3ACBA990526130228FAD0B /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D3B64992BBD5A190DFE36D2 /* SettingsView.swift */; };
 		EF937781512647E835836F83 /* ControlBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21868C7211897C87A6CAD7C3 /* ControlBridge.swift */; };
@@ -173,6 +176,7 @@
 		25DADCEBA9C483C729B69388 /* Glint.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Glint.entitlements; sourceTree = "<group>"; };
 		26141150D2DB4C0589558ECC /* CodexHookInstallerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodexHookInstallerTests.swift; sourceTree = "<group>"; };
 		265A192AC9BD06DB09346E90 /* AgentHookInstaller.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentHookInstaller.swift; sourceTree = "<group>"; };
+		26DD44B8092508DBC4DAA0F6 /* AssistantWorkspaceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssistantWorkspaceTests.swift; sourceTree = "<group>"; };
 		2B1F1216422BE2A4234ABA44 /* nerd-fonts-LICENSE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "nerd-fonts-LICENSE.txt"; sourceTree = "<group>"; };
 		2C85E16653B066382F22FEDD /* crypto-LICENSE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "crypto-LICENSE.txt"; sourceTree = "<group>"; };
 		2CFFB91CE5C44976A6961F1F /* ReviewDiffParsingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewDiffParsingTests.swift; sourceTree = "<group>"; };
@@ -227,6 +231,7 @@
 		8EAD5F837F8646C4DACE8190 /* BotWorkspaceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BotWorkspaceTests.swift; sourceTree = "<group>"; };
 		8EDE0D7C434B8E9C76C4A297 /* Persistence.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Persistence.swift; sourceTree = "<group>"; };
 		911638005A9881330F4F855F /* SymbolsNerdFontMono-Regular.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "SymbolsNerdFontMono-Regular.ttf"; sourceTree = "<group>"; };
+		91E58893D4002EA983ED55CE /* AssistantWorkspace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssistantWorkspace.swift; sourceTree = "<group>"; };
 		943254F613D20C4F0941EFA6 /* WebRemoteProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebRemoteProtocol.swift; sourceTree = "<group>"; };
 		9550DD194D906A2B5168DBFD /* ShellRcBlock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShellRcBlock.swift; sourceTree = "<group>"; };
 		98BBD4C70C8DC534304294C9 /* InlineSuggestionInstaller.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InlineSuggestionInstaller.swift; sourceTree = "<group>"; };
@@ -274,6 +279,7 @@
 		FC8AA7A60F82E273980E25FD /* ShortcutStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShortcutStoreTests.swift; sourceTree = "<group>"; };
 		FDE16D678B1BC67A99EBA74F /* OmpHookInstallerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OmpHookInstallerTests.swift; sourceTree = "<group>"; };
 		FF0082D535969C315B8D75D7 /* AgentHookRoutingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentHookRoutingTests.swift; sourceTree = "<group>"; };
+		FF784ECC0ED4E2A988731FE1 /* AssistantSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssistantSettings.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -355,6 +361,7 @@
 				FF0082D535969C315B8D75D7 /* AgentHookRoutingTests.swift */,
 				4EEF00CBEF45A9D60423A207 /* AgentKindResolutionTests.swift */,
 				C82B0F532B8B13AB895CE778 /* AgyHookInstallerTests.swift */,
+				26DD44B8092508DBC4DAA0F6 /* AssistantWorkspaceTests.swift */,
 				EC798312D9F91B86E55735ED /* BotAPIConfigTests.swift */,
 				8EAD5F837F8646C4DACE8190 /* BotWorkspaceTests.swift */,
 				6AB338782EF6F22B7B381DA8 /* CodexHomeStoreTests.swift */,
@@ -404,6 +411,7 @@
 			isa = PBXGroup;
 			children = (
 				0C5FD3EEA1ECD40F78394862 /* AgentLaunchChooser.swift */,
+				FF784ECC0ED4E2A988731FE1 /* AssistantSettings.swift */,
 				60AF8E8F409F216A6D979ECC /* BotAPIConfigDialog.swift */,
 				9E574E2A2735328331FC3C78 /* CloseOnCmdW.swift */,
 				235E2D958A2244483CAA0812 /* CommandPalette.swift */,
@@ -459,6 +467,7 @@
 				F3EB9A1E80F3CC4BCA468774 /* AgentChoice.swift */,
 				265A192AC9BD06DB09346E90 /* AgentHookInstaller.swift */,
 				829D894CF747D6BC08667239 /* AgentPaneSummary.swift */,
+				91E58893D4002EA983ED55CE /* AssistantWorkspace.swift */,
 				3C08A7A912EFBD203B4EAF23 /* BotAPIConfig.swift */,
 				38E3B385162995D0F1F5B72D /* CodexHome.swift */,
 				A45B9324528D1CB15CF024C9 /* ConfirmationRelay.swift */,
@@ -733,6 +742,7 @@
 				A019A2AD685F1407D7E2A7E1 /* AgentHookRoutingTests.swift in Sources */,
 				81532B36FEC3039B8EAD9CB1 /* AgentKindResolutionTests.swift in Sources */,
 				E9DB92D63BAB21359153A525 /* AgyHookInstallerTests.swift in Sources */,
+				EE473EEC7AACCE547C8716B1 /* AssistantWorkspaceTests.swift in Sources */,
 				6A1C173C253B5CB4263AC971 /* BotAPIConfigTests.swift in Sources */,
 				1FE1C6B5110F80DE07BB08E6 /* BotWorkspaceTests.swift in Sources */,
 				C41119D04864077E5B554F59 /* CodexHomeStoreTests.swift in Sources */,
@@ -779,6 +789,8 @@
 				C95E09498A4974B811D36575 /* AgentLaunchChooser.swift in Sources */,
 				C48BD1224EA2C6D3C87B9120 /* AgentPaneSummary.swift in Sources */,
 				5157C5439862F21202BCC44D /* AppDelegate.swift in Sources */,
+				8035FD46989977D6B701231B /* AssistantSettings.swift in Sources */,
+				8142B16930A9C320109F8C5F /* AssistantWorkspace.swift in Sources */,
 				6974D005739F1B04A89B68DF /* BotAPIConfig.swift in Sources */,
 				2F04A646A63B9396C0166BE6 /* BotAPIConfigDialog.swift in Sources */,
 				59A68E0E396F948F6CDA7984 /* CLIInstallation.swift in Sources */,

@@ -148,11 +148,15 @@ Glint 是**为 AI 代理打造的 macOS 终端**，底层基于 [Ghostty](https:
    - 仓库外约定：`~/.claude/channels/tgbots/api-env.sh` 每次起 Claude 前重读 `api.env`，解析规则要和 `BotAPIConfig(parsing:)` 一致（`BotAPIConfigTests`）；`pkill` 用 POSIX ERE，只转义 ERE 元字符（`NSRegularExpression.escapedPattern` 会转义 `/`，不能用）  
    - 上游若改侧边栏右键菜单：保留这一项  
 
-17. **秘书 Agent 用的控制命令**  
+17. **秘书工作区与它用的控制命令**  
    - `Glint/Workspace/WorkspaceStore.swift`：`controlListPanes` 额外返回 `workspace` / `workspaceName` / `bot` / `archived` / `selected` / `hibernated` / `agentKind` / `agentSince`；`controlCreateWorkspace`（总是新建，不走同目录去重）、从 `openFolderWorkspace` 拆出的 `appendFolderWorkspace`  
    - `Glint/Agent/ControlBridge.swift`：`workspace-new` 命令（需要 token）；`CLI/main.swift`：`glint workspace new --cwd DIR [--name NAME]`  
    - 用途：仓库外的秘书 Agent（`~/.glint/assistant/CLAUDE.md`，待办存 `~/.glint/backlog/`）靠 `panes list` 判断并行占用、靠 `workspace new` 给待办开工。测试 `ControlBridgeIntegrationTests.testCLICreatesNamedWorkspaceAndListsWorkspaceContext`  
    - 上游若改 `controlListPanes`、ControlBridge 命令表或 CLI 参数解析：保留这些字段和命令  
+   - 内置秘书工作区：`Glint/Agent/AssistantWorkspace.swift`（`~/.glint/assistant`，`AGENTS.md` 规则模板 + `CLAUDE.md` 软链 + Claude 权限配置，只在两个规则文件都不存在时写入，绝不覆盖）；`Workspace.isAssistant`（存盘键 `assistant`，只在为真时写）；`WorkspaceStore.ensureAssistantWorkspace`（启动时补建，关掉的重建、归档的恢复，不抢当前选中）、`assistantEnabled` 开关（关闭时取消置顶，移回普通列表）、`promptExternalControlForAssistantIfNeeded`（只问一次）  
+   - 编号：`activeWorkspaces` = 秘书 + `numberedWorkspaces`；⌘1…⌘9 和侧边栏数字角标用 `numberedWorkspaces`，秘书不占编号。`regularWorkspaces` / `botWorkspaces` 都排除秘书  
+   - `AppDelegate.applicationDidFinishLaunching` 里调用，XCTest 下跳过（测试宿主是 Glint.app，否则会碰真实的 `~/.glint/assistant`）；`SidebarView.assistantSection` 置顶、右键隐藏「移到机器人」「归档」；`Glint/Chrome/AssistantSettings.swift` 设置卡片，`SettingsView` 里只有一行挂载；测试 `AssistantWorkspaceTests`  
+   - 上游若改 `activeWorkspaces` / ⌘n 编号、侧边栏列表或启动流程：保留秘书置顶和编号排除  
 
 ### 同步操作红线
 

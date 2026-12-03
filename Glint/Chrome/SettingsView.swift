@@ -2121,6 +2121,9 @@ private struct AgentsPane: View {
 
         // Fork: lid-closed running.
         LidAwakeCard()
+
+        // Fork: built-in Assistant workspace.
+        AssistantCard()
     }
 
     private func status(for home: CodexHome) -> CodexHomeStatus {

@@ -59,6 +59,7 @@ struct SidebarView: View {
                 ScrollViewReader { scrollProxy in
                     ScrollView {
                         VStack(spacing: 0) {
+                            assistantSection
                             workspacesSectionHeader(activeCount: filteredRegularWorkspaces.count)
                             VStack(spacing: 6) {
                                 ForEach(filteredRegularWorkspaces) { ws in
@@ -180,12 +181,12 @@ struct SidebarView: View {
     }
 
     /// The ⌘n shortcut that would select this workspace, or nil past ⌘9.
-    /// Indexed against `store.activeWorkspaces` (the order ⌘1…⌘9 actually
+    /// Indexed against `store.numberedWorkspaces` (the order ⌘1…⌘9 actually
     /// use — archived workspaces are skipped), NOT the filtered/sorted
     /// display order. Returns nil for archived workspaces so their cards
     /// never show a badge while held.
     private func shortcutNumber(for ws: Workspace) -> Int? {
-        guard let idx = store.activeWorkspaces.firstIndex(where: { $0.id == ws.id }),
+        guard let idx = store.numberedWorkspaces.firstIndex(where: { $0.id == ws.id }),
               idx < 9 else { return nil }
         return idx + 1
     }
@@ -194,7 +195,8 @@ struct SidebarView: View {
     /// hiding it is cleared (the card then consumes the request on appear),
     /// and the list scrolls to it on the next runloop, once it's laid out.
     private func revealWorkspaceForRename(_ id: UUID, proxy: ScrollViewProxy) {
-        if !(filteredRegularWorkspaces + filteredBotWorkspaces).contains(where: { $0.id == id }) {
+        if !(filteredAssistantWorkspaces + filteredRegularWorkspaces + filteredBotWorkspaces)
+            .contains(where: { $0.id == id }) {
             searchText = ""
         }
         DispatchQueue.main.async {
@@ -210,6 +212,27 @@ struct SidebarView: View {
     /// jumping around on every reply would be noise.
     private var filteredBotWorkspaces: [Workspace] {
         filteredWorkspaces(from: store.botWorkspaces, applySort: false)
+    }
+
+    private var filteredAssistantWorkspaces: [Workspace] {
+        filteredWorkspaces(from: store.assistantWorkspace.map { [$0] } ?? [], applySort: false)
+    }
+
+    /// Fork: the built-in Assistant workspace, pinned above the main list
+    /// without a header. Not drag-reorderable and no ⌘n badge.
+    @ViewBuilder
+    private var assistantSection: some View {
+        if let ws = filteredAssistantWorkspaces.first {
+            WorkspaceCard(ws: ws,
+                          isDragging: false,
+                          shortcutBadge: nil,
+                          onReorderChange: { _ in },
+                          onReorderEnd: { })
+                .id(ws.id)
+                .padding(.horizontal, 10)
+                .padding(.top, 2)
+                .padding(.bottom, 4)
+        }
     }
 
     /// Fork: always-on helper sessions, listed apart from the main workspaces.
@@ -842,8 +865,10 @@ private struct WorkspaceCard: View {
                     Button("Reveal Worktree in Finder") { store.revealWorktreeInFinder(ws.id) }
                 }
                 Divider()
-                Button(ws.isBot ? "Move to Workspaces" : "Move to Bots") {
-                    store.setWorkspaceIsBot(ws.id, !ws.isBot)
+                if !ws.isAssistant {
+                    Button(ws.isBot ? "Move to Workspaces" : "Move to Bots") {
+                        store.setWorkspaceIsBot(ws.id, !ws.isBot)
+                    }
                 }
                 Button("Startup Command…") { store.promptStartupCommand(workspace: ws.id) }
                 if ws.isBot,
@@ -853,7 +878,9 @@ private struct WorkspaceCard: View {
                     }
                 }
                 Divider()
-                Button("Archive") { store.archiveWorkspace(ws.id) }
+                if !ws.isAssistant {
+                    Button("Archive") { store.archiveWorkspace(ws.id) }
+                }
                 if ws.source.isWorktree {
                     Button("Delete Worktree…", role: .destructive) { store.pendingWorktreeDelete = ws.id }
                 }

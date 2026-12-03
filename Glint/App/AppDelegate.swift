@@ -23,6 +23,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.patchMainMenu()
             // Re-apply the saved Dock icon override (no-op for .default).
             WorkspaceStore.current?.applyAppIcon()
+            // Fork: pinned Assistant workspace. Skipped under XCTest so the
+            // hosted test run never touches ~/.glint/assistant.
+            if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil,
+               let store = WorkspaceStore.current {
+                store.ensureAssistantWorkspace()
+                if store.assistantEnabled {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                        store.promptExternalControlForAssistantIfNeeded()
+                    }
+                }
+            }
         }
         // Declare the launch healthy once we've been alive and on-screen for a
         // few seconds — long enough to clear the window's first render, where a

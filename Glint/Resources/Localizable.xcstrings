@@ -8385,6 +8385,94 @@
           }
         }
       }
+    },
+    "Assistant": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "秘书"
+          }
+        }
+      }
+    },
+    "A plain terminal pinned to the top of the sidebar. Run any agent in it; the rules it follows live in AGENTS.md in its folder, and Glint never overwrites them.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "一个固定在侧边栏最上方的普通终端，里面跑哪个 Agent 都行。它遵守的规则写在所在目录的 AGENTS.md 里，Glint 不会覆盖。"
+          }
+        }
+      }
+    },
+    "Open the Assistant on launch": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "启动时打开秘书"
+          }
+        }
+      }
+    },
+    "Turning this off moves the Assistant workspace into the main list.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关闭后，秘书工作区会移回普通工作区列表。"
+          }
+        }
+      }
+    },
+    "Rules folder": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "规则目录"
+          }
+        }
+      }
+    },
+    "Turn on External control for the Assistant?": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "为秘书打开外部控制？"
+          }
+        }
+      }
+    },
+    "The Assistant workspace reads which terminals are open and opens new workspaces through the glint command. This needs External control, which lets local programs read and type into your terminals. You can change it later in Settings → Terminal.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "秘书工作区通过 glint 命令查看开着哪些终端、新建工作区。这需要打开外部控制，开启后本机程序可以读取终端内容并向终端输入。之后可以在设置 → 终端里更改。"
+          }
+        }
+      }
+    },
+    "Turn On": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

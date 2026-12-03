@@ -403,6 +403,10 @@ struct Workspace: Identifiable, Codable {
     /// should stay visible but apart from day-to-day work. Only persisted
     /// when true.
     var isBot: Bool
+    /// Fork: the built-in Assistant workspace (see `AssistantWorkspace`),
+    /// pinned above the main list and kept out of ⌘1…⌘9. Only persisted
+    /// when true.
+    var isAssistant: Bool = false
 
     var accent: Color {
         Color(hex: accentHex) ?? Color(red: 0.37, green: 0.36, blue: 0.90)
@@ -412,6 +416,7 @@ struct Workspace: Identifiable, Codable {
         case id, name, userNamed, accentHex, symbol, archived
         case tabs, selectedTabID, nextTabSeq, panes, nextPaneSeq, source
         case isBot = "bot"
+        case isAssistant = "assistant"
         // Legacy single-tree keys, still read so pre-tabs saves migrate.
         case root, focusedPane
     }
@@ -453,6 +458,7 @@ struct Workspace: Identifiable, Codable {
         // Additive: old saves predate source binding — default to plain.
         self.source = (try? c.decode(WorkspaceSource.self, forKey: .source)) ?? .plain
         self.isBot = (try? c.decode(Bool.self, forKey: .isBot)) ?? false
+        self.isAssistant = (try? c.decode(Bool.self, forKey: .isAssistant)) ?? false
 
         if let tabs = try? c.decode([WorkspaceTab].self, forKey: .tabs), !tabs.isEmpty {
             self.tabs = tabs
@@ -528,6 +534,7 @@ struct Workspace: Identifiable, Codable {
         try c.encode(nextPaneSeq, forKey: .nextPaneSeq)
         if source.kind != .plain { try c.encode(source, forKey: .source) }  // omit the common case
         if isBot { try c.encode(true, forKey: .isBot) }
+        if isAssistant { try c.encode(true, forKey: .isAssistant) }
     }
 }
 
@@ -1399,6 +1406,23 @@ final class WorkspaceStore: ObservableObject {
     /// inject keystrokes into your terminals, so it's opt-in. The didSet
     /// starts/stops the listener immediately, so toggling takes effect live
     /// with no app restart.
+    /// Fork: open the pinned Assistant workspace on launch (see
+    /// `AssistantWorkspace`). Turning it off unpins the existing workspace
+    /// into the main list; turning it on brings one back right away.
+    @Published var assistantEnabled: Bool = (UserDefaults.standard.object(forKey: AssistantWorkspace.enabledKey) as? Bool) ?? true {
+        didSet {
+            guard assistantEnabled != oldValue else { return }
+            UserDefaults.standard.set(assistantEnabled, forKey: AssistantWorkspace.enabledKey)
+            if assistantEnabled {
+                ensureAssistantWorkspace(selectIfCreated: true)
+            } else {
+                for i in workspaces.indices where workspaces[i].isAssistant {
+                    workspaces[i].isAssistant = false
+                }
+            }
+        }
+    }
+
     @Published var externalControlEnabled: Bool = (UserDefaults.standard.object(forKey: "glint.externalControlEnabled") as? Bool) ?? false {
         didSet {
             UserDefaults.standard.set(externalControlEnabled, forKey: "glint.externalControlEnabled")
@@ -3207,17 +3231,28 @@ final class WorkspaceStore: ObservableObject {
     /// Fork: bot workspaces come last, matching the sidebar where the "Bots"
     /// group sits below the main list.
     var activeWorkspaces: [Workspace] {
+        (assistantWorkspace.map { [$0] } ?? []) + numberedWorkspaces
+    }
+
+    /// Fork: what ⌘1…⌘9 index into — the sidebar order minus the pinned
+    /// Assistant, so turning it on doesn't shift the user's numbers.
+    var numberedWorkspaces: [Workspace] {
         regularWorkspaces + botWorkspaces
     }
 
     /// Active workspaces of the main sidebar list (everything but bots).
     var regularWorkspaces: [Workspace] {
-        workspaces.filter { !$0.archived && !$0.isBot }
+        workspaces.filter { !$0.archived && !$0.isBot && !$0.isAssistant }
     }
 
     /// Active workspaces of the sidebar's "Bots" group.
     var botWorkspaces: [Workspace] {
-        workspaces.filter { !$0.archived && $0.isBot }
+        workspaces.filter { !$0.archived && $0.isBot && !$0.isAssistant }
+    }
+
+    /// Fork: the pinned Assistant workspace, when there is one.
+    var assistantWorkspace: Workspace? {
+        workspaces.first { !$0.archived && $0.isAssistant }
     }
 
     var archivedWorkspaces: [Workspace] {
@@ -3960,7 +3995,7 @@ final class WorkspaceStore: ObservableObject {
     /// into `activeWorkspaces` so archived workspaces don't shift the
     /// numbering the user sees.
     func selectWorkspace(at index: Int) {
-        let active = activeWorkspaces
+        let active = numberedWorkspaces
         guard active.indices.contains(index) else { return }
         selectWorkspace(active[index].id)
     }
@@ -4268,6 +4303,63 @@ final class WorkspaceStore: ObservableObject {
               workspaces[idx].archived else { return }
         workspaces[idx].archived = false
         selectedWorkspaceID = id
+    }
+
+    /// Fork: make sure the pinned Assistant workspace exists (launch, and the
+    /// settings switch). A closed one is recreated, an archived one is brought
+    /// back, and a workspace already opened in `directory` is adopted. Seeds
+    /// the rules template there while none exists. Returns true when a
+    /// workspace was created.
+    @discardableResult
+    func ensureAssistantWorkspace(directory: URL = AssistantWorkspace.defaultDirectory,
+                                  selectIfCreated: Bool = false) -> Bool {
+        guard assistantEnabled else { return false }
+        if let i = workspaces.firstIndex(where: { $0.isAssistant }) {
+            if workspaces[i].archived { workspaces[i].archived = false }
+            return false
+        }
+        do {
+            try AssistantWorkspace.seedIfNeeded(at: directory)
+        } catch {
+            NSLog("[glint] assistant seed failed: \(error)")
+        }
+        guard let path = WebRemoteProjectPath.resolveExistingDirectory(directory.path) else { return false }
+        // A workspace the user already opened there by hand becomes the Assistant.
+        if let i = workspaces.firstIndex(where: { isAnchoredAt($0, path) }) {
+            workspaces[i].isAssistant = true
+            workspaces[i].isBot = false
+            if workspaces[i].archived { workspaces[i].archived = false }
+            return false
+        }
+        let previous = selectedWorkspaceID
+        let id = appendWorkspace(cwd: path, source: .plain,
+                                 name: String(localized: "Assistant"))
+        guard let i = workspaces.firstIndex(where: { $0.id == id }) else { return false }
+        workspaces[i].userNamed = true
+        workspaces[i].isAssistant = true
+        // Launch keeps the user's last selection; only an explicit switch-on jumps.
+        if !selectIfCreated, let previous { selectedWorkspaceID = previous }
+        return true
+    }
+
+    /// Fork: the Assistant drives Glint through the control CLI. Asks once
+    /// (ever) to turn External control on and install the `glint` command.
+    func promptExternalControlForAssistantIfNeeded() {
+        let defaults = UserDefaults.standard
+        guard !externalControlEnabled,
+              !defaults.bool(forKey: AssistantWorkspace.externalControlPromptedKey) else { return }
+        defaults.set(true, forKey: AssistantWorkspace.externalControlPromptedKey)
+        let alert = NSAlert()
+        alert.messageText = String(localized: "Turn on External control for the Assistant?")
+        alert.informativeText = String(localized: "The Assistant workspace reads which terminals are open and opens new workspaces through the glint command. This needs External control, which lets local programs read and type into your terminals. You can change it later in Settings → Terminal.")
+        alert.addButton(withTitle: String(localized: "Turn On"))
+        alert.addButton(withTitle: String(localized: "Not Now"))
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        externalControlEnabled = true
+        if ControlCLIIntegration.installationState == .notInstalled {
+            do { _ = try ControlCLIIntegration.install() }
+            catch { NSLog("[glint] assistant CLI install failed: \(error)") }
+        }
     }
 
     /// Move a workspace into or out of the sidebar's "Bots" group.
