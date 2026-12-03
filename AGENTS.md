@@ -92,6 +92,7 @@ Glint 是**为 AI 代理打造的 macOS 终端**，底层基于 [Ghostty](https:
 9. **应用内更新：退出流程、更新红点与上游提醒**  
    - `Glint/App/AppDelegate.swift`：`terminateAfterDismissingSheets()`，配合 `WorkspaceStore.dismissSheetsForQuit()` 在退出前关闭所有 sheet（sheet 挂着时 AppKit 会在询问 delegate 前直接拒绝 terminate）  
    - `Glint/App/UpdaterController.swift`：退出被取消时进入 `readyToInstall`（「退出并安装」）；replace.sh 不设超时、等进程退出，先复制到 `.Glint-update-staging` 再改名替换；`showsUpdateBadge`；后台检查（启动后一次、每 30 分钟、切回 Glint 且距上次检查 ≥10 分钟时补查）不清空已知结果  
+   - 跨版本直接装最新：`installAndRelaunch` 在已知版本时下载前也重新查一次（查不到就装已知的），否则后台 30 分钟前查到的旧版本会被装上，得连升两次；`pickAsset` 按版本号取最大，不依赖 GitHub 返回顺序；打开侧边栏更新弹窗时 `refreshIfStale`（距上次检查 ≥1 分钟才查）；release 请求不走 URL 缓存（GitHub 给 max-age=60）。测试 `UpdaterVersionTests.testPickAssetChoosesHighestVersion`  
    - `Glint/App/UpstreamTracker.swift`：compare 接口统计上游 `chenbstack:main` 未合并提交数  
    - `Glint/Chrome/SidebarUpdateBadges.swift`：「新建工作区」右侧的更新 / 上游胶囊与弹窗；`ContentView` 齿轮红点；`SettingsView`「显示上游新提交」开关  
    - 上游若改更新流程、`installAndRelaunch` 或侧边栏底部布局：保留以上入口与退出流程，不得退回直接 `NSApp.terminate(nil)`  

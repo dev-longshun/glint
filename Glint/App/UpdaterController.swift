@@ -6,7 +6,7 @@ import SwiftUI
 
 // MARK: - GitHub API models (file-level so they are not MainActor-isolated)
 
-private struct GitHubRelease: Decodable, Sendable {
+struct GitHubRelease: Decodable, Sendable {
     let tagName: String
     let name: String?
     let draft: Bool
@@ -19,7 +19,7 @@ private struct GitHubRelease: Decodable, Sendable {
     }
 }
 
-private struct GitHubAsset: Decodable, Sendable {
+struct GitHubAsset: Decodable, Sendable {
     let name: String
     let browserDownloadURL: URL
     let digest: String?
@@ -202,6 +202,17 @@ final class UpdaterController: ObservableObject {
             do {
                 if self.availableAsset == nil {
                     try await self.performCheck(userInitiated: true)
+                } else {
+                    // The known asset may be from a check minutes ago; a newer
+                    // build published since would otherwise be skipped and
+                    // need a second update right after this one. Offline →
+                    // keep installing the one already found.
+                    await self.checkTask?.value
+                    do {
+                        try await self.performCheck(userInitiated: false)
+                    } catch {
+                        self.canCheckForUpdates = true
+                    }
                 }
                 guard let asset = self.availableAsset else { return }
                 try await self.performInstall(asset: asset)
@@ -224,6 +235,13 @@ final class UpdaterController: ObservableObject {
         Task { [weak self] in
             await self?.quitForPendingInstall()
         }
+    }
+
+    /// Opening the update popover: quietly re-check so the version it shows
+    /// is current, unless a check started within the last minute.
+    func refreshIfStale() {
+        if let last = lastCheckStartedAt, Date().timeIntervalSince(last) < 60 { return }
+        checkForUpdates(userInitiated: false)
     }
 
     // MARK: Check
@@ -410,6 +428,9 @@ final class UpdaterController: ObservableObject {
         request.setValue("Glint/\(currentVersionString())", forHTTPHeaderField: "User-Agent")
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         request.timeoutInterval = 30
+        // GitHub serves this with max-age=60; a build published a moment ago
+        // must show up on the next check.
+        request.cachePolicy = .reloadIgnoringLocalCacheData
 
         let (data, response) = try await URLSession.shared.data(for: request)
         if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
@@ -442,12 +463,25 @@ final class UpdaterController: ObservableObject {
         (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0"
     }
 
-    /// Prefer a non-draft release with a `Glint-*.dmg` asset. Newest first
-    /// (GitHub returns releases reverse-chronologically).
-    nonisolated fileprivate static func pickAsset(
+    /// The highest-versioned non-draft release with a `Glint-*.dmg` asset.
+    /// Compared by version rather than trusting GitHub's order, so an older
+    /// release that was edited (and moved up the list) can't win.
+    nonisolated static func pickAsset(
         from releases: [GitHubRelease],
         includePrerelease: Bool
     ) -> RemoteUpdateAsset? {
+        candidates(from: releases, includePrerelease: includePrerelease)
+            .reduce(nil) { best, next in
+                guard let best else { return next }
+                return isRemoteVersion(next.version, newerThan: best.version) ? next : best
+            }
+    }
+
+    nonisolated private static func candidates(
+        from releases: [GitHubRelease],
+        includePrerelease: Bool
+    ) -> [RemoteUpdateAsset] {
+        var out: [RemoteUpdateAsset] = []
         for rel in releases {
             if rel.draft { continue }
             if rel.prerelease && !includePrerelease { continue }
@@ -462,14 +496,14 @@ final class UpdaterController: ObservableObject {
                 }
                 return nil
             }
-            return RemoteUpdateAsset(
+            out.append(RemoteUpdateAsset(
                 name: asset.name,
                 version: version,
                 downloadURL: asset.browserDownloadURL,
                 sha256: sha
-            )
+            ))
         }
-        return nil
+        return out
     }
 
     /// `Glint-0.1.27-dev.4.dmg` → `0.1.27-dev.4`; fall back to tag / name.

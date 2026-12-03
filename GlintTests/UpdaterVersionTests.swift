@@ -33,4 +33,27 @@ final class UpdaterVersionTests: XCTestCase {
         )
         XCTAssertEqual(v, "0.1.27-dev.4")
     }
+
+    /// Fork: the newest build wins regardless of the order GitHub lists
+    /// releases in; drafts and (when opted out) prereleases are skipped.
+    func testPickAssetChoosesHighestVersion() throws {
+        func release(_ n: Int, draft: Bool = false, prerelease: Bool = true) -> String {
+            """
+            {"tag_name":"dmg-0.1.27.\(n)","name":"Glint 0.1.27-dev.\(n)","draft":\(draft),"prerelease":\(prerelease),
+             "assets":[{"name":"Glint-0.1.27-dev.\(n).dmg",
+                        "browser_download_url":"https://example.com/Glint-0.1.27-dev.\(n).dmg","digest":null}]}
+            """
+        }
+        let json = "[" + [release(35), release(37, draft: true), release(36), release(34)].joined(separator: ",") + "]"
+        let releases = try JSONDecoder().decode([GitHubRelease].self, from: Data(json.utf8))
+
+        XCTAssertEqual(UpdaterController.pickAsset(from: releases, includePrerelease: true)?.version,
+                       "0.1.27-dev.36")
+        XCTAssertNil(UpdaterController.pickAsset(from: releases, includePrerelease: false))
+
+        let stable = try JSONDecoder().decode([GitHubRelease].self,
+                                              from: Data("[\(release(30, prerelease: false)),\(release(36))]".utf8))
+        XCTAssertEqual(UpdaterController.pickAsset(from: stable, includePrerelease: false)?.version,
+                       "0.1.27-dev.30")
+    }
 }

@@ -44,7 +44,12 @@ struct SidebarUpdateBadges: View {
                 }
             }
             if updater.showsUpdateBadge {
-                BadgePill(help: updateHelp, isOpen: updateOpen, action: { updateOpen.toggle() }) {
+                BadgePill(help: updateHelp, isOpen: updateOpen, action: {
+                    updateOpen.toggle()
+                    // Fork: show the newest build, not the one found up to
+                    // 30 minutes ago.
+                    if updateOpen { updater.refreshIfStale() }
+                }) {
                     Circle().fill(Color.red).frame(width: 6, height: 6)
                     if !showsUpstreamPill, let v = updater.availableVersion {
                         Text(verbatim: Self.shortVersion(v))
