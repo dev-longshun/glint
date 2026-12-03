@@ -101,44 +101,34 @@ struct BacklogPanel: View {
         .animation(.easeOut(duration: 0.15), value: backlog.notice)
     }
 
+    /// `In progress 2/3 [■■□] Room for 1`, or just `In progress 2` with no limit.
+    @ViewBuilder
     private var capacityLine: some View {
         let cap = backlog.capacity
-        let slots = HStack(spacing: 0) {
-            Text(verbatim: "[").foregroundStyle(TUIStyle.dim)
-            ForEach(0..<max(cap.limits.total, cap.doing), id: \.self) { i in
-                Text(verbatim: i < cap.doing ? "■" : "□")
-                    .foregroundStyle(slotColor(i, cap))
+        if cap.limits.isUnlimited {
+            Text("In progress \(cap.doing)").lineLimit(1)
+        } else {
+            let slots = HStack(spacing: 0) {
+                Text(verbatim: "[").foregroundStyle(TUIStyle.dim)
+                ForEach(0..<max(cap.limits.total, cap.doing), id: \.self) { i in
+                    Text(verbatim: i < cap.doing ? "■" : "□")
+                        .foregroundStyle(slotColor(i, cap))
+                }
+                Text(verbatim: "]").foregroundStyle(TUIStyle.dim)
             }
-            Text(verbatim: "]").foregroundStyle(TUIStyle.dim)
-        }
-        let counts = HStack(spacing: 8) {
-            Text("In progress \(cap.doing)/\(cap.limits.total)")
-            slots
-            Text("Heavy \(cap.heavy)").foregroundStyle(TUIStyle.heavy)
-            Text("Light \(cap.light)").foregroundStyle(TUIStyle.light)
-        }
-        let hint = Text(capacityHint(cap))
-            .foregroundStyle(cap.heavyLeft + cap.lightLeft == 0 ? TUIStyle.warn : TUIStyle.dim)
-        return ViewThatFits(in: .horizontal) {
-            HStack(spacing: 8) { counts; hint }.lineLimit(1)
-            VStack(alignment: .leading, spacing: 3) { counts.lineLimit(1); hint.lineLimit(1) }
+            HStack(spacing: 8) {
+                Text("In progress \(cap.doing)/\(cap.limits.total)")
+                slots
+                Text(cap.isFull ? "Full" : "Room for \(cap.left ?? 0)")
+                    .foregroundStyle(cap.isFull ? TUIStyle.warn : TUIStyle.dim)
+            }
+            .lineLimit(1)
         }
     }
 
     private func slotColor(_ i: Int, _ cap: BacklogCapacity) -> Color {
         guard i < cap.doing else { return TUIStyle.dim }
-        if i >= cap.limits.total { return TUIStyle.warn }
-        return i < cap.heavy ? TUIStyle.heavy : TUIStyle.light
-    }
-
-    private func capacityHint(_ cap: BacklogCapacity) -> LocalizedStringKey {
-        let heavy = cap.heavyLeft, light = cap.lightLeft
-        switch (heavy > 0, light > 0) {
-        case (false, false): return "Full"
-        case (true, true): return "Room for \(cap.limits.total - cap.doing)"
-        case (true, false): return "Room for \(heavy) heavy"
-        case (false, true): return "Room for \(light) light"
-        }
+        return i >= cap.limits.total ? TUIStyle.warn : BacklogStyle.color(.doing)
     }
 
     private func emptyState(_ tui: TUIStyle) -> some View {
@@ -309,7 +299,7 @@ private struct BacklogRow: View {
                     Text(verbatim: item.title)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                meta
+                if let meta { meta.lineLimit(2) }
                 if item.status == .doing { workspaceLine }
                 if expanded, item.status != .review { promptPreview }
                 actions
@@ -336,19 +326,17 @@ private struct BacklogRow: View {
         .contextMenu { menu }
     }
 
-    private var meta: some View {
-        var text = Text(BacklogStyle.weightLabel(item.weight)).foregroundColor(BacklogStyle.weightColor(item.weight))
+    /// `project · age · n images`; nil when there's nothing to show.
+    private var meta: Text? {
+        var parts: [Text] = []
+        if let project = item.projectName { parts.append(Text(verbatim: project)) }
+        if let age = ageText { parts.append(Text(age)) }
+        if !item.images.isEmpty { parts.append(Text("\(item.images.count) images")) }
+        guard let first = parts.first else { return nil }
         let dot = Text(verbatim: " · ").foregroundColor(TUIStyle.dimmer)
-        if let project = item.projectName {
-            text = text + dot + Text(verbatim: project).foregroundColor(TUIStyle.dim)
+        return parts.dropFirst().reduce(first.foregroundColor(TUIStyle.dim)) {
+            $0 + dot + $1.foregroundColor(TUIStyle.dim)
         }
-        if let age = ageText {
-            text = text + dot + Text(age).foregroundColor(TUIStyle.dim)
-        }
-        if !item.images.isEmpty {
-            text = text + dot + Text("\(item.images.count) images").foregroundColor(TUIStyle.dim)
-        }
-        return text.lineLimit(2)
     }
 
     private var ageText: LocalizedStringKey? {
@@ -436,11 +424,6 @@ private struct BacklogRow: View {
         }
         Button("Copy Prompt") { backlog.copyPrompt(item) }
         Divider()
-        if item.weight == .light {
-            Button("Mark as Heavy") { backlog.setWeight(item, .heavy) }
-        } else {
-            Button("Mark as Light") { backlog.setWeight(item, .light) }
-        }
         Menu("Move To") {
             ForEach([BacklogStatus.review, .todo, .doing, .parked].filter { $0 != item.status }, id: \.self) { status in
                 Button(BacklogStyle.title(status)) { BacklogActions.move(item, to: status, store: store) }
@@ -525,8 +508,8 @@ struct TUIStyle {
     static var dimmer: Color { Theme.text4.opacity(0.8) }
     static var link: Color { ansi(12) }
     static var warn: Color { ansi(9) }
-    static var heavy: Color { ansi(11) }
-    static var light: Color { ansi(14) }
+    /// Yellow, for "* Edited".
+    static var highlight: Color { ansi(11) }
 }
 
 private struct TUIStyleKey: EnvironmentKey {
@@ -670,22 +653,6 @@ enum BacklogStyle {
         case .parked, .done: return TUIStyle.dim
         }
     }
-
-    static func weightLabel(_ weight: BacklogWeight?) -> LocalizedStringKey {
-        switch weight {
-        case .heavy: return "Heavy"
-        case .light: return "Light"
-        case nil: return "Unsized"
-        }
-    }
-
-    static func weightColor(_ weight: BacklogWeight?) -> Color {
-        switch weight {
-        case .heavy: return TUIStyle.heavy
-        case .light: return TUIStyle.light
-        case nil: return TUIStyle.dim
-        }
-    }
 }
 
 // MARK: - Actions shared by the panel and the review card
@@ -725,25 +692,16 @@ enum BacklogActions {
     /// Returns true to go ahead.
     static func confirmCapacity(for item: BacklogItem) -> Bool {
         let backlog = BacklogStore.shared
-        guard backlog.capacity.wouldExceed(adding: item) else { return true }
+        let cap = backlog.capacity
+        guard cap.isFull else { return true }
         let doing = backlog.items.filter { $0.status == .doing && $0.problem == nil }
         let lines = doing.map { other -> String in
-            let weight = other.countsAsHeavy ? String(localized: "Heavy") : String(localized: "Light")
-            let number = other.number.map { "#\($0) " } ?? ""
-            return "\(number)\(other.title) · \(weight)"
+            (other.number.map { "#\($0) " } ?? "") + other.title
         }
-        let cap = backlog.capacity
-        let limits = cap.limits
         let alert = NSAlert()
-        if cap.isFull {
-            alert.messageText = String(localized: "\(doing.count) to-dos are already in progress")
-        } else if item.countsAsHeavy {
-            alert.messageText = String(localized: "Heavy to-dos are at their limit (\(limits.heavy))")
-        } else {
-            alert.messageText = String(localized: "Light to-dos are at their limit (\(limits.light))")
-        }
+        alert.messageText = String(localized: "\(doing.count) to-dos are already in progress")
         alert.informativeText = lines.joined(separator: "\n") + "\n\n"
-            + String(localized: "Limits: \(limits.total) at a time, up to \(limits.heavy) heavy and \(limits.light) light. Change them in Settings → Assistant.")
+            + String(localized: "Limit: \(cap.limits.total) at a time. Change it in Settings → Assistant.")
         alert.addButton(withTitle: String(localized: "Start Anyway"))
         alert.addButton(withTitle: String(localized: "Cancel"))
         return alert.runModal() == .alertFirstButtonReturn

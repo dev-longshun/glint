@@ -52,7 +52,6 @@ final class BacklogTests: XCTestCase {
         XCTAssertNil(item.problem)
         XCTAssertEqual(item.number, 7)
         XCTAssertEqual(item.title, "newapi 测速超时 #2 误判", "free-text keys keep their #")
-        XCTAssertEqual(item.weight, .light)
         XCTAssertEqual(item.status, .review)
         XCTAssertNil(item.started, "a comment-only value is empty")
         XCTAssertEqual(item.images, ["/Users/me/.glint/backlog/assets/007-1.png",
@@ -95,61 +94,49 @@ final class BacklogTests: XCTestCase {
         XCTAssertEqual(appended, "---\ntitle: a\n---\n\n## 原话\n\nhi\n\n## 交接提示词\n\np\n")
     }
 
-    func testCapacityCountsOnlyInProgressAndTreatsUnsizedAsHeavy() {
-        func item(_ status: BacklogStatus, _ weight: BacklogWeight?) -> BacklogItem {
+    func testCapacityCountsOnlyInProgressAgainstTheTotal() {
+        func item(_ status: BacklogStatus) -> BacklogItem {
             BacklogItem(url: URL(fileURLWithPath: "/x/\(UUID().uuidString).md"), number: nil,
-                        title: "t", weight: weight, status: status)
+                        title: "t", status: status)
         }
-        let light = item(.todo, .light)
-        let heavy = item(.todo, .heavy)
-        var cap = BacklogCapacity([item(.doing, nil), item(.todo, .heavy), item(.review, .heavy)])
-        XCTAssertEqual(cap, { var c = BacklogCapacity([]); c.doing = 1; c.heavy = 1; return c }())
-        XCTAssertFalse(cap.wouldExceed(adding: light))
-        XCTAssertTrue(cap.wouldExceed(adding: heavy), "one heavy at a time")
-        cap = BacklogCapacity([item(.doing, .light), item(.doing, .light)])
-        XCTAssertTrue(cap.wouldExceed(adding: light), "two at a time")
+        var cap = BacklogCapacity([item(.doing), item(.todo), item(.review)])
+        XCTAssertEqual(cap.doing, 1)
+        XCTAssertFalse(cap.isFull)
+        XCTAssertEqual(cap.left, 1)
+        cap = BacklogCapacity([item(.doing), item(.doing)])
+        XCTAssertTrue(cap.isFull, "two at a time by default")
+        XCTAssertEqual(cap.left, 0)
+
+        let three = BacklogCapacity([item(.doing), item(.doing)], limits: BacklogLimits(total: 3))
+        XCTAssertFalse(three.isFull)
+        let unlimited = BacklogCapacity(Array(repeating: item(.doing), count: 9), limits: BacklogLimits(total: 0))
+        XCTAssertFalse(unlimited.isFull, "no limit never fills")
+        XCTAssertNil(unlimited.left)
     }
 
-    func testCapacityFollowsConfiguredLimits() {
-        func item(_ status: BacklogStatus, _ weight: BacklogWeight?) -> BacklogItem {
-            BacklogItem(url: URL(fileURLWithPath: "/x/\(UUID().uuidString).md"), number: nil,
-                        title: "t", weight: weight, status: status)
-        }
-        let light = item(.todo, .light)
-        let heavy = item(.todo, .heavy)
-        let twoHeavy = BacklogLimits(total: 3, heavy: 2, light: 1)
-        var cap = BacklogCapacity([item(.doing, .heavy)], limits: twoHeavy)
-        XCTAssertFalse(cap.wouldExceed(adding: heavy), "second heavy allowed")
-        XCTAssertFalse(cap.wouldExceed(adding: light))
-        cap = BacklogCapacity([item(.doing, .heavy), item(.doing, .light)], limits: twoHeavy)
-        XCTAssertTrue(cap.wouldExceed(adding: light), "light limit is 1")
-        XCTAssertFalse(cap.wouldExceed(adding: heavy))
-        cap = BacklogCapacity([item(.doing, .heavy), item(.doing, .heavy), item(.doing, .light)], limits: twoHeavy)
-        XCTAssertTrue(cap.isFull)
-        XCTAssertEqual(cap.heavyLeft + cap.lightLeft, 0)
-
-        let noHeavy = BacklogLimits(total: 2, heavy: 0, light: 2)
-        XCTAssertTrue(BacklogCapacity([], limits: noHeavy).wouldExceed(adding: item(.todo, nil)),
-                      "unsized counts as heavy")
-    }
-
-    func testLimitsFileRoundTripsDefaultsAndClamps() throws {
+    func testLimitsFileKeepsOnlyTheTotal() throws {
         let dir = try directory()
-        XCTAssertEqual(BacklogLimits.load(from: dir), .standard, "missing file → defaults")
-
-        try BacklogLimits(total: 3, heavy: 2, light: 3).save(to: dir)
-        XCTAssertEqual(BacklogLimits.load(from: dir), BacklogLimits(total: 3, heavy: 2, light: 3))
+        XCTAssertEqual(BacklogLimits.load(from: dir), .standard, "missing file → default")
 
         let url = dir.appendingPathComponent(BacklogLimits.fileName)
-        try Data(#"{"total": 1, "heavy": 5}"#.utf8).write(to: url)
-        XCTAssertEqual(BacklogLimits.load(from: dir), BacklogLimits(total: 1, heavy: 1, light: 1),
-                       "each kind clamped to total, missing key → default")
+        try Data(#"{"heavy": 1, "light": 2, "total": 3}"#.utf8).write(to: url)
+        XCTAssertEqual(BacklogLimits.load(from: dir), BacklogLimits(total: 3), "old per-kind keys are ignored")
+        try BacklogLimits(total: 4).save(to: dir)
+        let saved = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any]
+        XCTAssertEqual(saved?.keys.sorted(), ["total"], "next save drops them")
+
+        try Data(#"{"total": 0}"#.utf8).write(to: url)
+        XCTAssertTrue(BacklogLimits.load(from: dir).isUnlimited)
+        try Data(#"{"total": 40}"#.utf8).write(to: url)
+        XCTAssertEqual(BacklogLimits.load(from: dir), BacklogLimits(total: 6), "clamped")
+        try Data(#"{"total": -2}"#.utf8).write(to: url)
+        XCTAssertTrue(BacklogLimits.load(from: dir).isUnlimited)
         try Data("not json".utf8).write(to: url)
         XCTAssertEqual(BacklogLimits.load(from: dir), .standard)
 
         let backlog = BacklogStore(directory: dir)
-        XCTAssertTrue(backlog.setLimits(BacklogLimits(total: 4, heavy: 1, light: 3)))
-        XCTAssertEqual(backlog.capacity.limits, BacklogLimits(total: 4, heavy: 1, light: 3))
+        XCTAssertTrue(backlog.setLimits(BacklogLimits(total: 5)))
+        XCTAssertEqual(backlog.capacity.limits, BacklogLimits(total: 5))
         XCTAssertTrue(backlog.items.isEmpty, "limits.json is not a to-do")
     }
 
@@ -241,13 +228,12 @@ final class BacklogTests: XCTestCase {
 
         let day = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-03T04:00:00Z"))
         let item = try backlog.add(title: "  修一下: 拖动 #3 ", project: "/Users/me/Program/glint",
-                                   weight: .light, text: "\n拖动时窗口跟着走\n第二行\n", today: day).get()
+                                   text: "\n拖动时窗口跟着走\n第二行\n", today: day).get()
         XCTAssertEqual(item.id, "012-glint-修一下-拖动-3.md")
         XCTAssertEqual(item.workspaceName, "glint-修一下-拖动-3")
         XCTAssertEqual(item.number, 12)
         XCTAssertEqual(item.title, "修一下: 拖动 #3", "quoted title reads back exactly")
         XCTAssertEqual(item.project, "/Users/me/Program/glint")
-        XCTAssertEqual(item.weight, .light)
         XCTAssertEqual(item.status, .todo, "the user's own words skip review")
         XCTAssertEqual(item.created, BacklogStore.dayString(day))
         XCTAssertEqual(item.prompt, "拖动时窗口跟着走\n第二行", "prompt is the text as typed")
@@ -255,10 +241,10 @@ final class BacklogTests: XCTestCase {
         let saved = try String(contentsOf: item.url, encoding: .utf8)
         XCTAssertTrue(saved.contains(BacklogDocument.manualNote))
 
-        let bare = try backlog.add(title: "小改动", project: "/p/x", weight: .heavy, text: "  ").get()
+        let bare = try backlog.add(title: "小改动", project: "/p/x", text: "  ").get()
         XCTAssertEqual(bare.prompt, "小改动", "empty text falls back to the title")
         XCTAssertEqual(bare.number, 13)
-        XCTAssertEqual(backlog.add(title: " ", project: "/p/x", weight: .light, text: "t"), .failure(.emptyTitle))
+        XCTAssertEqual(backlog.add(title: " ", project: "/p/x", text: "t"), .failure(.emptyTitle))
     }
 
     func testAddSkipsANumberTakenAtTheSameMomentAndNeverOverwrites() throws {
@@ -267,7 +253,7 @@ final class BacklogTests: XCTestCase {
         let taken = dir.appendingPathComponent(BacklogDocument.fileName(number: 1, project: "/p/x", title: "同名"))
         // The Assistant wrote #1 between our scan and our write.
         try Data("theirs".utf8).write(to: taken)
-        let item = try backlog.add(title: "同名", project: "/p/x", weight: .light, text: "", firstNumber: 1).get()
+        let item = try backlog.add(title: "同名", project: "/p/x", text: "", firstNumber: 1).get()
         XCTAssertEqual(item.number, 2)
         XCTAssertEqual(try String(contentsOf: taken, encoding: .utf8), "theirs")
     }
@@ -277,7 +263,7 @@ final class BacklogTests: XCTestCase {
         XCTAssertEqual(BacklogDocument.slug("---", limit: 5), "")
         XCTAssertEqual(BacklogDocument.fileName(number: 3, project: "/", title: "?"), "003-待办.md")
         for title in ["plain", "a: b", "\"引号\" 和 \\", "- 开头", "#1 修"] {
-            let text = BacklogDocument.newDocument(number: 1, title: title, project: "/p", weight: .light,
+            let text = BacklogDocument.newDocument(number: 1, title: title, project: "/p",
                                                    text: "", created: "2026-12-03")
             XCTAssertEqual(try BacklogDocument.parse(text).fields["title"], title, title)
         }

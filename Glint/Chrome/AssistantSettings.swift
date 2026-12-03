@@ -35,16 +35,13 @@ struct AssistantCard: View {
             }
             SettingsDivider()
             SettingsRow("To-dos in progress at once",
-                        subtitle: "Starting one past these limits asks first. The Assistant reads the same numbers from ~/.glint/backlog/limits.json.") {
-                limitDropdown(\.total, range: BacklogLimits.totalRange)
-            }
-            SettingsDivider()
-            SettingsRow("Heavy at most") {
-                limitDropdown(\.heavy, range: 0...backlog.limits.total)
-            }
-            SettingsDivider()
-            SettingsRow("Light at most") {
-                limitDropdown(\.light, range: 0...backlog.limits.total)
+                        subtitle: "Starting one past this asks first. The Assistant reads the same number from ~/.glint/backlog/limits.json.") {
+                GlintDropdown(selection: Binding(
+                                get: { backlog.limits.total },
+                                set: { backlog.setLimits(BacklogLimits(total: $0)) }),
+                              items: [(value: BacklogLimits.unlimited, label: String(localized: "No limit"))]
+                                + BacklogLimits.totalRange.map { (value: $0, label: String($0)) },
+                              listWidth: 110)
             }
         }
         .onAppear { backlog.reload() }
@@ -56,19 +53,5 @@ struct AssistantCard: View {
         case .aboveBots: String(localized: "Below workspaces, above bots")
         case .bottom: String(localized: "At the bottom, below bots")
         }
-    }
-
-    private func limitDropdown(_ key: WritableKeyPath<BacklogLimits, Int>, range: ClosedRange<Int>) -> some View {
-        let binding = Binding<Int>(
-            get: { backlog.limits[keyPath: key] },
-            set: { value in
-                var limits = backlog.limits
-                limits[keyPath: key] = value
-                backlog.setLimits(limits)
-            }
-        )
-        return GlintDropdown(selection: binding,
-                             items: range.map { (value: $0, label: String($0)) },
-                             listWidth: 80)
     }
 }

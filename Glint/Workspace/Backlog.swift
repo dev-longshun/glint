@@ -4,7 +4,7 @@ import Foundation
 /// Fork: the to-do backlog behind the right-hand panel. The Assistant agent
 /// (and the user) write one Markdown file per to-do under ~/.glint/backlog/;
 /// the panel reads them back, and every change it makes rewrites only the
-/// lines it owns (`status`, `weight`, `started`, `workspace`, the handoff
+/// lines it owns (`status`, `started`, `workspace`, the handoff
 /// prompt section), so whatever else the agent wrote survives untouched.
 enum BacklogStatus: String, CaseIterable {
     case review = "待审核"
@@ -14,18 +14,12 @@ enum BacklogStatus: String, CaseIterable {
     case done = "完成"
 }
 
-enum BacklogWeight: String {
-    case heavy = "重"
-    case light = "轻"
-}
-
 struct BacklogItem: Identifiable, Equatable {
     let url: URL
     var id: String { url.lastPathComponent }
     var number: Int?
     var title: String
     var project: String?
-    var weight: BacklogWeight?
     var status: BacklogStatus
     var created: String?
     var started: String?
@@ -47,10 +41,6 @@ struct BacklogItem: Identifiable, Equatable {
     var projectName: String? {
         project.map { ($0 as NSString).lastPathComponent }.flatMap { $0.isEmpty ? nil : $0 }
     }
-
-    /// Unknown weight counts as heavy, so a missing label never lets two big
-    /// tasks slip through the "one heavy, one light" rule.
-    var countsAsHeavy: Bool { weight != .light }
 }
 
 /// Pure text transforms over a backlog file. Kept free of I/O so tests can
@@ -222,7 +212,6 @@ enum BacklogDocument {
             number: nonEmpty("id").flatMap(Int.init) ?? fileNumber,
             title: nonEmpty("title") ?? fallbackTitle,
             project: nonEmpty("project").map { ($0 as NSString).expandingTildeInPath },
-            weight: nonEmpty("weight").flatMap(BacklogWeight.init(rawValue:)),
             status: nonEmpty("status").flatMap(BacklogStatus.init(rawValue:)) ?? .todo,
             created: nonEmpty("created"),
             started: nonEmpty("started"),
@@ -269,7 +258,7 @@ extension BacklogDocument {
 
     /// Front matter plus 原话 / 备注 / 交接提示词. The text the user typed is
     /// both the original words and the prompt; an empty text uses the title.
-    static func newDocument(number: Int, title: String, project: String, weight: BacklogWeight,
+    static func newDocument(number: Int, title: String, project: String,
                             text: String, created: String) -> String {
         let oneLineTitle = title.components(separatedBy: .newlines).joined(separator: " ")
             .trimmingCharacters(in: .whitespaces)
@@ -280,7 +269,6 @@ extension BacklogDocument {
         id: \(number)
         title: \(yamlScalar(oneLineTitle))
         project: \(yamlScalar(project))
-        weight: \(weight.rawValue)
         status: \(BacklogStatus.todo.rawValue)
         created: \(created)
         started:
@@ -316,32 +304,35 @@ extension BacklogDocument {
 /// How many to-dos may run at once. Lives in ~/.glint/backlog/limits.json
 /// rather than UserDefaults so the Assistant agent reads the same numbers
 /// (and the release and Debug builds agree). Set from Settings → Assistant.
+///
+/// Only a total: which to-dos go together is the user's call, so there are
+/// no per-kind limits. `total` 0 means no limit. Older files may still carry
+/// `heavy` / `light` keys; they're ignored and dropped on the next save.
 struct BacklogLimits: Codable, Equatable {
     static let fileName = "limits.json"
-    static let standard = BacklogLimits(total: 2, heavy: 1, light: 2)
+    static let standard = BacklogLimits(total: 2)
+    static let unlimited = 0
     static let totalRange = 1...6
 
     var total: Int
-    var heavy: Int
-    var light: Int
 
-    /// Keep the three numbers coherent: total ≥ 1, each kind ≤ total.
+    var isUnlimited: Bool { total == Self.unlimited }
+
+    /// 0 (no limit) or 1…6.
     var clamped: BacklogLimits {
-        let t = min(max(total, Self.totalRange.lowerBound), Self.totalRange.upperBound)
-        return BacklogLimits(total: t, heavy: min(max(heavy, 0), t), light: min(max(light, 0), t))
+        total <= 0 ? BacklogLimits(total: Self.unlimited)
+            : BacklogLimits(total: min(total, Self.totalRange.upperBound))
     }
 
-    /// Missing or unreadable file → the defaults; a missing key → its default.
+    /// Missing or unreadable file, or no `total` → the default.
     static func load(from directory: URL) -> BacklogLimits {
         let url = directory.appendingPathComponent(fileName)
         guard let data = try? Data(contentsOf: url),
-              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let total = (object["total"] as? NSNumber)?.intValue else {
             return standard
         }
-        func int(_ key: String, _ fallback: Int) -> Int { (object[key] as? NSNumber)?.intValue ?? fallback }
-        return BacklogLimits(total: int("total", standard.total),
-                             heavy: int("heavy", standard.heavy),
-                             light: int("light", standard.light)).clamped
+        return BacklogLimits(total: total).clamped
     }
 
     func save(to directory: URL) throws {
@@ -359,25 +350,16 @@ struct BacklogLimits: Codable, Equatable {
 struct BacklogCapacity: Equatable {
     var limits: BacklogLimits
     var doing = 0
-    var heavy = 0
-    var light = 0
 
     init(_ items: [BacklogItem], limits: BacklogLimits = .standard) {
         self.limits = limits
-        for item in items where item.status == .doing && item.problem == nil {
-            doing += 1
-            if item.countsAsHeavy { heavy += 1 } else { light += 1 }
-        }
+        doing = items.filter { $0.status == .doing && $0.problem == nil }.count
     }
 
-    var isFull: Bool { doing >= limits.total }
-    /// Slots left of each kind, also bounded by the overall total.
-    var heavyLeft: Int { max(0, min(limits.heavy - heavy, limits.total - doing)) }
-    var lightLeft: Int { max(0, min(limits.light - light, limits.total - doing)) }
-
-    func wouldExceed(adding item: BacklogItem) -> Bool {
-        item.countsAsHeavy ? heavyLeft == 0 : lightLeft == 0
-    }
+    /// Starting one more would go past the total. Never with no limit.
+    var isFull: Bool { !limits.isUnlimited && doing >= limits.total }
+    /// Slots left; nil with no limit.
+    var left: Int? { limits.isUnlimited ? nil : max(0, limits.total - doing) }
 }
 
 @MainActor
@@ -519,11 +501,6 @@ final class BacklogStore: ObservableObject {
     }
 
     @discardableResult
-    func setWeight(_ item: BacklogItem, _ weight: BacklogWeight) -> Bool {
-        rewrite(item) { try BacklogDocument.setField($0, "weight", weight.rawValue) }
-    }
-
-    @discardableResult
     func savePrompt(_ item: BacklogItem, _ prompt: String) -> Bool {
         rewrite(item) { try BacklogDocument.replacePrompt($0, with: prompt) }
     }
@@ -584,7 +561,7 @@ final class BacklogStore: ObservableObject {
     /// Write a to-do the user typed into the panel: straight to 待办 (their
     /// own words need no review). Never overwrites: if the Assistant took
     /// the same number a moment ago, the next one is used.
-    func add(title: String, project: String, weight: BacklogWeight, text: String,
+    func add(title: String, project: String, text: String,
              today: Date = Date(), firstNumber: Int? = nil) -> Result<BacklogItem, AddError> {
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty else { return .failure(.emptyTitle) }
@@ -598,7 +575,7 @@ final class BacklogStore: ObservableObject {
             let url = directory.appendingPathComponent(
                 BacklogDocument.fileName(number: number, project: project, title: title))
             let document = BacklogDocument.newDocument(number: number, title: title, project: project,
-                                                       weight: weight, text: text, created: Self.dayString(today))
+                                                       text: text, created: Self.dayString(today))
             do {
                 try Data(document.utf8).write(to: url, options: .withoutOverwriting)
             } catch CocoaError.fileWriteFileExists {

@@ -35,7 +35,6 @@ final class BacklogReviewState: ObservableObject {
         var title = ""
         var text = ""
         var project: String?
-        var weight: BacklogWeight = .light
     }
     var promptDrafts: [String: String] = [:]
     var composeDraft: ComposeDraft?
@@ -118,9 +117,7 @@ struct BacklogReviewView: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(verbatim: item.title).font(tui.bold)
             if let project = item.project {
-                (Text(BacklogStyle.weightLabel(item.weight)).foregroundColor(BacklogStyle.weightColor(item.weight))
-                    + Text(verbatim: "  ").foregroundColor(TUIStyle.dim)
-                    + Text("Project: \(project) · Workspace name: \(item.workspaceName)").foregroundColor(TUIStyle.dim))
+                Text("Project: \(project) · Workspace name: \(item.workspaceName)").foregroundColor(TUIStyle.dim)
                     .lineLimit(1)
                     .truncationMode(.middle)
             } else {
@@ -151,7 +148,7 @@ struct BacklogReviewView: View {
             HStack(spacing: 8) {
                 label("Handoff prompt · editable")
                 if edited {
-                    (Text(verbatim: "* ") + Text("Edited")).foregroundStyle(TUIStyle.heavy)
+                    (Text(verbatim: "* ") + Text("Edited")).foregroundStyle(TUIStyle.highlight)
                 }
                 Spacer()
                 TUICopyButton { promptToCopy }
@@ -245,7 +242,6 @@ struct BacklogNewView: View {
     @State private var title = ""
     @State private var text = ""
     @State private var project: String?
-    @State private var weight: BacklogWeight = .light
     @State private var failed = false
     @FocusState private var titleFocused: Bool
 
@@ -253,7 +249,7 @@ struct BacklogNewView: View {
         let blank = title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         BacklogReviewState.shared.composeDraft = blank ? nil
-            : .init(title: title, text: text, project: project, weight: weight)
+            : .init(title: title, text: text, project: project)
     }
 
     private var canAdd: Bool {
@@ -287,7 +283,6 @@ struct BacklogNewView: View {
                 title = saved.title
                 text = saved.text
                 project = saved.project
-                weight = saved.weight
             } else {
                 project = Self.currentProject(store) ?? knownProjects.first
             }
@@ -296,7 +291,6 @@ struct BacklogNewView: View {
         .onChange(of: title) { _, _ in keepDraft() }
         .onChange(of: text) { _, _ in keepDraft() }
         .onChange(of: project) { _, _ in keepDraft() }
-        .onChange(of: weight) { _, _ in keepDraft() }
     }
 
     private func form(_ tui: TUIStyle) -> some View {
@@ -335,12 +329,6 @@ struct BacklogNewView: View {
                     .foregroundStyle(TUIStyle.warn)
             }
 
-            HStack(spacing: 14) {
-                label("Light or heavy")
-                radio(.light)
-                radio(.heavy)
-            }
-            .padding(.top, 2)
 
             if failed {
                 (Text(verbatim: "✗ ") + Text("Couldn't save the file. Check it in Finder."))
@@ -373,17 +361,6 @@ struct BacklogNewView: View {
     private var projectLabel: Text {
         if let project { return Text(verbatim: Self.menuLabel(project)) }
         return Text("Choose…")
-    }
-
-    private func radio(_ value: BacklogWeight) -> some View {
-        Button {
-            weight = value
-        } label: {
-            (Text(verbatim: weight == value ? "(•) " : "( ) ") + Text(BacklogStyle.weightLabel(value)))
-                .foregroundStyle(weight == value ? BacklogStyle.weightColor(value) : TUIStyle.dim)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
     }
 
     private func label(_ text: LocalizedStringKey) -> some View {
@@ -449,7 +426,7 @@ struct BacklogNewView: View {
 
     private func add(start: Bool) {
         guard canAdd, let project else { return }
-        switch backlog.add(title: title, project: project, weight: weight, text: text) {
+        switch backlog.add(title: title, project: project, text: text) {
         case let .success(item):
             BacklogReviewState.shared.discard()
             if start {

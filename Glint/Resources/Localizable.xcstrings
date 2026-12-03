@@ -8540,28 +8540,6 @@
         }
       }
     },
-    "Heavy %lld": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "重 %lld"
-          }
-        }
-      }
-    },
-    "Light %lld": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "轻 %lld"
-          }
-        }
-      }
-    },
     "Full": {
       "extractionState": "manual",
       "localizations": {
@@ -8837,28 +8815,6 @@
         }
       }
     },
-    "Mark as Heavy": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "改成重"
-          }
-        }
-      }
-    },
-    "Mark as Light": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "改成轻"
-          }
-        }
-      }
-    },
     "Move To": {
       "extractionState": "manual",
       "localizations": {
@@ -8870,35 +8826,13 @@
         }
       }
     },
-    "Unsized": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "未定轻重"
-          }
-        }
-      }
-    },
-    "Heavy": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "重"
-          }
-        }
-      }
-    },
     "Light": {
       "extractionState": "manual",
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "轻"
+            "value": "浅色"
           }
         }
       }
@@ -9200,61 +9134,6 @@
         }
       }
     },
-    "Room for %lld heavy": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "还能开 %lld 个重的"
-          }
-        }
-      }
-    },
-    "Room for %lld light": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "还能开 %lld 个轻的"
-          }
-        }
-      }
-    },
-    "Heavy to-dos are at their limit (%lld)": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "重任务已到上限（%lld 个）"
-          }
-        }
-      }
-    },
-    "Light to-dos are at their limit (%lld)": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "轻任务已到上限（%lld 个）"
-          }
-        }
-      }
-    },
-    "Limits: %lld at a time, up to %lld heavy and %lld light. Change them in Settings → Assistant.": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "上限：同时最多 %1$lld 个，重的最多 %2$lld 个，轻的最多 %3$lld 个。可以在设置 → 秘书里改。"
-          }
-        }
-      }
-    },
     "To-dos in progress at once": {
       "extractionState": "manual",
       "localizations": {
@@ -9262,39 +9141,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "同时进行的待办"
-          }
-        }
-      }
-    },
-    "Starting one past these limits asks first. The Assistant reads the same numbers from ~/.glint/backlog/limits.json.": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "超过这些上限时，开工前会先确认。秘书从 ~/.glint/backlog/limits.json 读同一份数字。"
-          }
-        }
-      }
-    },
-    "Heavy at most": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "重任务最多"
-          }
-        }
-      }
-    },
-    "Light at most": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "轻任务最多"
           }
         }
       }
@@ -9431,17 +9277,6 @@
         }
       }
     },
-    "Light or heavy": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "轻重"
-          }
-        }
-      }
-    },
     "Choose Folder…": {
       "extractionState": "manual",
       "localizations": {
@@ -9559,6 +9394,50 @@
           "stringUnit": {
             "state": "translated",
             "value": "已复制"
+          }
+        }
+      }
+    },
+    "In progress %lld": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "进行中 %lld"
+          }
+        }
+      }
+    },
+    "Limit: %lld at a time. Change it in Settings → Assistant.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上限：同时 %lld 个。可以在设置 → 秘书里改。"
+          }
+        }
+      }
+    },
+    "No limit": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "不限"
+          }
+        }
+      }
+    },
+    "Starting one past this asks first. The Assistant reads the same number from ~/.glint/backlog/limits.json.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "超过时开工会先问一句。秘书读的也是 ~/.glint/backlog/limits.json 里的这个数。"
           }
         }
       }
