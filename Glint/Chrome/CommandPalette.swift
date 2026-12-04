@@ -338,6 +338,16 @@ struct CommandPalette: View {
             tint: actionTint,
             action: { store.sidebarCollapsed.toggle() }
         ))
+        // Fork: the right panel's Folders page, filter focused. Next runloop,
+        // after the palette has handed focus back to the terminal.
+        items.append(.action(
+            title: "Favorite Folders",
+            subtitle: "Open a folder you use often in a workspace",
+            symbol: "folder",
+            shortcut: shortcuts.chord(for: .favoriteFolders).displayString,
+            tint: actionTint,
+            action: { DispatchQueue.main.async { SidePanel.showFoldersWithFocus() } }
+        ))
         items.append(.action(
             title: "Copy Path",
             subtitle: "Copy the focused pane's directory",

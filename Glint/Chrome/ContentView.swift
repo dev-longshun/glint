@@ -6,6 +6,8 @@ struct ContentView: View {
     @EnvironmentObject var shortcuts: ShortcutStore
     /// Fork: right-hand to-do panel (BacklogPanel) and its review card.
     @AppStorage(BacklogStore.panelOpenKey) private var backlogOpen = false
+    /// Fork: which page the right panel shows (To-dos / Folders).
+    @AppStorage(SidePanel.tabKey) private var sidePanelTab = SidePanelTab.backlog.rawValue
     @ObservedObject private var backlogReview = BacklogReviewState.shared
 
     /// Photos-style chrome (glass on): no header band — the terminal runs to
@@ -88,7 +90,13 @@ struct ContentView: View {
             if backlogOpen {
                 // Terminal-colored, not sidebar glass: the panel is drawn as
                 // a TUI and sits on the terminal side of the window.
-                BacklogPanel()
+                Group {
+                    if sidePanelTab == SidePanelTab.folders.rawValue {
+                        FoldersPanel()
+                    } else {
+                        BacklogPanel()
+                    }
+                }
                     .frame(width: 300)
                     .overlay(alignment: .leading) {
                         Rectangle().fill(Theme.divider).frame(width: 1)
@@ -411,6 +419,7 @@ struct ToolbarHeader: View {
     @EnvironmentObject var store: WorkspaceStore
     @EnvironmentObject var updater: UpdaterController
     @AppStorage(BacklogStore.panelOpenKey) private var backlogOpen = false
+    @AppStorage(SidePanel.tabKey) private var sidePanelTab = SidePanelTab.backlog.rawValue
     /// Traffic lights disappear in full screen, so the 78pt gutter we
     /// reserve for them (when the sidebar is collapsed) must collapse too
     /// or the toolbar starts with a dead zone.
@@ -480,10 +489,16 @@ struct ToolbarHeader: View {
                             .frame(width: 1, height: 16)
                     }
                 }
+                let foldersShown = backlogOpen && sidePanelTab == SidePanelTab.folders.rawValue
+                ToolbarIconButton(symbol: "folder",
+                                  help: foldersShown ? "Hide Folders" : "Show Folders",
+                                  active: foldersShown) {
+                    SidePanel.toggle(.folders)
+                }
                 ToolbarIconButton(symbol: "checklist",
-                                  help: backlogOpen ? "Hide To-dos" : "Show To-dos",
-                                  active: backlogOpen) {
-                    backlogOpen.toggle()
+                                  help: backlogOpen && !foldersShown ? "Hide To-dos" : "Show To-dos",
+                                  active: backlogOpen && !foldersShown) {
+                    SidePanel.toggle(.backlog)
                 }
                 ToolbarIconButton(symbol: "command", help: "Command Palette (⌘⇧P)") {
                     store.commandPaletteOpen = true

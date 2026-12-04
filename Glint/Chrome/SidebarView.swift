@@ -875,6 +875,14 @@ private struct WorkspaceCard: View {
                     }
                 }
                 Button("Startup Command…") { store.promptStartupCommand(workspace: ws.id) }
+                // Fork: keep this folder one click away after the card is gone.
+                if !ws.isBot, !ws.isAssistant, let folder = store.shelfFolder(of: ws) {
+                    if FolderShelf.shared.isFavorite(folder) {
+                        Button("Remove from Favorites") { FolderShelf.shared.unpin(folder) }
+                    } else {
+                        Button("Add to Favorites") { FolderShelf.shared.pin(folder) }
+                    }
+                }
                 if ws.isBot,
                    BotRegistry.botName(fromStartupCommand: store.startupCommand(workspace: ws.id)) != nil {
                     Button("API Settings…") {

@@ -182,6 +182,7 @@ enum ShortcutID: String, Codable, CaseIterable, Identifiable, Sendable {
     case toggleSidebar
     case commandPalette
     case findInSidebar
+    case favoriteFolders
     case reviewChanges
     case revealInFinder
     case copyPath
@@ -209,7 +210,7 @@ enum ShortcutID: String, Codable, CaseIterable, Identifiable, Sendable {
             return .panes
         case .newTab, .closeTab, .nextTab, .previousTab:
             return .tabs
-        case .toggleSidebar, .commandPalette, .findInSidebar, .reviewChanges,
+        case .toggleSidebar, .commandPalette, .findInSidebar, .favoriteFolders, .reviewChanges,
              .revealInFinder, .copyPath, .jumpToAttention, .openSettings:
             return .window
         }
@@ -245,6 +246,7 @@ enum ShortcutID: String, Codable, CaseIterable, Identifiable, Sendable {
         case .toggleSidebar: return "Toggle Sidebar"
         case .commandPalette: return "Command Palette"
         case .findInSidebar: return "Find in Sidebar"
+        case .favoriteFolders: return "Favorite Folders"
         case .reviewChanges: return "Review Changes…"
         case .revealInFinder: return "Reveal in Finder"
         case .copyPath: return "Copy Path"
@@ -384,6 +386,8 @@ final class ShortcutStore: ObservableObject {
             return KeyChord(key: "p", command: true, shift: true)
         case .findInSidebar:
             return KeyChord(key: "f", command: true, option: true)
+        case .favoriteFolders:
+            return KeyChord(key: "o", command: true, shift: true)
         case .reviewChanges:
             return KeyChord(key: "r", command: true, shift: true)
         case .revealInFinder:

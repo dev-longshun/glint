@@ -3662,6 +3662,78 @@ final class WorkspaceStore: ObservableObject {
         return .success((wsID, "\(wsID.uuidString):0"))
     }
 
+    // MARK: - Folder shelf (fork)
+
+    /// The folder a workspace stands for on the shelf: a repo or worktree
+    /// workspace's main repo root, else its focused pane's cwd.
+    func shelfFolder(of ws: Workspace) -> String? {
+        if ws.source.kind != .plain, let root = ws.source.repoRoot {
+            return FolderShelfData.normalize(root)
+        }
+        let cwd = (ws.selectedTab?.focusedPane).flatMap { ws.panes[$0]?.workingDirectory }
+            ?? ws.panes.values.compactMap(\.workingDirectory).first
+        return cwd.map(FolderShelfData.normalize)
+    }
+
+    /// Workspaces in the sidebar already working in `path`. Archived ones
+    /// don't count (archived = that task is finished), nor do bots and the
+    /// Assistant.
+    func shelfWorkspaces(at path: String) -> [Workspace] {
+        activeWorkspaces.filter { ws in
+            !ws.isBot && !ws.isAssistant
+                && (isAnchoredAt(ws, path) || shelfFolder(of: ws) == path)
+        }
+    }
+
+    /// Every folder Glint knows a workspace for, archived included — seeds
+    /// the shelf's recent list on first run.
+    var shelfSeedFolders: [String] {
+        let ordered = workspaces.filter { $0.id == selectedWorkspaceID }
+            + activeWorkspaces.filter { $0.id != selectedWorkspaceID }
+            + workspaces.filter { $0.archived }
+        return ordered.filter { !$0.isBot && !$0.isAssistant }.compactMap { shelfFolder(of: $0) }
+    }
+
+    private func noteShelfUse(_ id: UUID) {
+        guard let ws = workspaces.first(where: { $0.id == id }),
+              !ws.isBot, !ws.isAssistant,
+              let path = shelfFolder(of: ws) else { return }
+        FolderShelf.shared.noteUsed(path)
+    }
+
+    private func shelfDirectoryExists(_ path: String) -> Bool {
+        var isDir: ObjCBool = false
+        return FileManager.default.fileExists(atPath: path, isDirectory: &isDir) && isDir.boolValue
+    }
+
+    /// Always a fresh workspace, even when one is already open there.
+    @discardableResult
+    func openShelfFolderInNewWorkspace(_ path: String, name: String? = nil) -> Bool {
+        guard shelfDirectoryExists(path) else { NSSound.beep(); return false }
+        let id = appendFolderWorkspace(path)
+        if let name, !name.isEmpty { renameWorkspace(id, to: name) }
+        FolderShelf.shared.noteUsed(path)
+        syncSurfaceVisibility()
+        return true
+    }
+
+    @discardableResult
+    func openShelfFolderInNewTab(_ path: String) -> Bool {
+        guard shelfDirectoryExists(path), selectedWorkspace != nil else { NSSound.beep(); return false }
+        newTab(cwd: path)
+        FolderShelf.shared.noteUsed(path)
+        return true
+    }
+
+    /// Hand the keyboard back to the selected workspace's terminal.
+    func focusCurrentTerminal() {
+        DispatchQueue.main.async { [weak self] in
+            guard let surface = self?.currentFocusedSurfaceView,
+                  let window = surface.window else { return }
+            window.makeFirstResponder(surface)
+        }
+    }
+
     enum WorkspaceControlError: String, Error {
         case invalidPath = "invalid-path"
         case badRequest = "bad-request"
@@ -3999,7 +4071,11 @@ final class WorkspaceStore: ObservableObject {
     }
 
     func selectWorkspace(_ id: UUID) {
+        // Fork: the folder shelf learns from both sides of a switch — the one
+        // left behind has had time to cd where the work is.
+        if let previous = selectedWorkspaceID, previous != id { noteShelfUse(previous) }
         selectedWorkspaceID = id
+        noteShelfUse(id)
         acknowledgeCompletionIfNeeded(for: id)
         refreshGitStatusNow(for: id)   // switching the shown terminal re-detects git
         syncSurfaceVisibility()
@@ -4239,6 +4315,8 @@ final class WorkspaceStore: ObservableObject {
             return
         }
 
+        noteShelfUse(id)   // fork: still findable from the Folders panel
+
         // Drop every surface tied to this workspace (their ghostty surfaces
         // get freed in GhosttySurfaceView.deinit when the dict releases them).
         surfaceViews = surfaceViews.filter { $0.key.workspace != id }
@@ -4293,6 +4371,8 @@ final class WorkspaceStore: ObservableObject {
             NSSound.beep()
             return
         }
+
+        noteShelfUse(id)   // fork: still findable from the Folders panel
 
         // Drop live surfaces + side-state so the parked workspace doesn't
         // hold onto GPU/IOSurface memory. The Pane / SplitNode / scrollback

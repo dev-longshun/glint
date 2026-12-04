@@ -169,6 +169,13 @@ Glint 是**为 AI 代理打造的 macOS 终端**，底层基于 [Ghostty](https:
    - 秘书规则模板（`AssistantWorkspace.rulesTemplate`）同步：新待办写「待审核」，不判断轻重，占用不再根据终端动静猜。测试 `BacklogTests`  
    - 上游若改 `ContentView` 主布局、工具栏右侧按钮组或「显示」菜单：保留这三处挂点  
 
+19. **右侧面板「文件夹」页（常用 + 最近）**  
+   - `Glint/Workspace/FolderShelf.swift`：`FolderShelfData`（纯逻辑：常用的添加 / 拖动排序 / 改名，最近的学习与上限，过滤家目录、`~/.glint`、临时目录）、`FolderShelf`（存 `~/.glint/folders.json`，不放 UserDefaults：正式版和 Debug 共用、秘书也能读；第一次打开面板时用现有工作区（含归档）补种「最近」；XCTest 下改用临时目录）、`SidePanel` / `SidePanelTab`（右侧面板开关仍用 `glint.backlogPanelOpen`，页签存 `glint.sidePanelTab`）  
+   - `Glint/Chrome/FoldersPanel.swift`：TUI 风格列表；每行直接给 `[跳到工作区]`（侧边栏已有该目录的工作区时）和 `[+ 新开]`，不用先点开；归档的工作区不算「已打开」也不会被恢复（归档 = 那件事做完了）；筛选框 ↑↓ / ↩ 跳转或新开 / ⌘↩ 总是新开（本地 NSEvent 监听，同命令面板）；从 Finder 拖文件夹进来加入常用；`SidePanelTabs` 同时挂在待办页标题  
+   - `WorkspaceStore`：`shelfFolder(of:)`、`shelfWorkspaces(at:)`、`openShelfFolderInNewWorkspace`、`openShelfFolderInNewTab`、`focusCurrentTerminal`；「最近」的学习挂在 `selectWorkspace`（切走和切到的两边都记）、`archiveWorkspace`、`deleteWorkspace` 开头的 `noteShelfUse`  
+   - 入口：工具栏文件夹按钮、`ShortcutID.favoriteFolders`（默认 ⌘⇧O）、「显示」菜单「常用文件夹」、命令面板同名条目、侧边栏卡片右键「加入常用 / 移出常用」。测试 `FolderShelfTests`  
+   - 上游若改 `selectWorkspace` / 归档 / 关闭工作区、`ContentView` 右侧面板或工具栏按钮组：保留以上挂点  
+
 ### 同步操作红线
 
 - **禁止**：`git reset --hard upstream/main`、`git checkout upstream/main -- .`、无审查的 `theirs` 全收、把冲突一律选成上游。  

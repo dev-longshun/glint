@@ -215,10 +215,9 @@ struct GlintApp: App {
                     workspaceStore.sidebarCollapsed.toggle()
                 }
                 .keyboardShortcut(shortcuts.chord(for: .toggleSidebar))
-                Button("Show or Hide To-dos") {
-                    let key = BacklogStore.panelOpenKey
-                    UserDefaults.standard.set(!UserDefaults.standard.bool(forKey: key), forKey: key)
-                }
+                Button("Show or Hide To-dos") { SidePanel.toggle(.backlog) }
+                Button("Favorite Folders") { SidePanel.toggleFoldersWithFocus() }
+                    .keyboardShortcut(shortcuts.chord(for: .favoriteFolders))
                 Button("Command Palette") {
                     workspaceStore.commandPaletteOpen.toggle()
                 }

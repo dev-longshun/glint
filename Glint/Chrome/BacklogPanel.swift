@@ -73,7 +73,7 @@ struct BacklogPanel: View {
     private func header(_ tui: TUIStyle) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 6) {
-                Text("To-dos").font(tui.bold)
+                SidePanelTabs()   // fork: To-dos │ Folders
                 Spacer()
                 TUIButton(verbatim: "+ " + String(localized: "New"), help: "Add a to-do yourself", primary: true) {
                     BacklogReviewState.shared.compose()
