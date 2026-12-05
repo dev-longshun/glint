@@ -286,7 +286,14 @@ struct BacklogNewView: View {
             } else {
                 project = Self.currentProject(store) ?? knownProjects.first
             }
-            titleFocused = true
+            // Not inline: the card is still being inserted (the field can't
+            // take focus yet), and ModalOverlay's onChange resigns the first
+            // responder right after this runs. Ask again a beat later in case
+            // the entrance animation was still in the way.
+            DispatchQueue.main.async { titleFocused = true }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                if !titleFocused { titleFocused = true }
+            }
         }
         .onChange(of: title) { _, _ in keepDraft() }
         .onChange(of: text) { _, _ in keepDraft() }
