@@ -176,6 +176,10 @@ Glint 是**为 AI 代理打造的 macOS 终端**，底层基于 [Ghostty](https:
    - 入口：工具栏文件夹按钮、`ShortcutID.favoriteFolders`（默认 ⌘⇧O）、「显示」菜单「常用文件夹」、命令面板同名条目、侧边栏卡片右键「加入常用 / 移出常用」。测试 `FolderShelfTests`  
    - 上游若改 `selectWorkspace` / 归档 / 关闭工作区、`ContentView` 右侧面板或工具栏按钮组：保留以上挂点  
 
+20. **Windows 版子目录与它的 CI**  
+   - `windows/` 整个目录、`.github/workflows/build-windows.yml`：上游没有，整段保留  
+   - `.github/workflows/build-dmg.yml` 和 `ci.yml` 的 `paths-ignore: windows/**`：只改 Windows 代码时不跑 Mac 构建、不发 DMG。上游若改这两个工作流的触发条件：保留这几行  
+
 ### 同步操作红线
 
 - **禁止**：`git reset --hard upstream/main`、`git checkout upstream/main -- .`、无审查的 `theirs` 全收、把冲突一律选成上游。  
@@ -215,6 +219,18 @@ git merge upstream/main --no-commit --no-ff
 - `ghostty/` — Ghostty 子模块（默认空，需 `git submodule update --init`）
 - `docs/` — 站点截图等（注意：`docs/*.md` 被 gitignore，本地草稿不入仓）
 - `project.yml` — XcodeGen 工程描述
+- `windows/` — Windows 版（见下节）
+
+## Windows 版（`windows/`）
+
+- 技术栈：Tauri 2 + React + TypeScript + xterm.js，终端走 ConPTY（portable-pty），Rust 后端在 `windows/src-tauri/`。Agent 原生跑在 Windows，不走 WSL
+- 和 Mac 代码不共用，只共用约定：`~/.glint` 的数据格式（待办 `backlog/*.md`、`limits.json`、`folders.json`）和 hook 事件名。第一版对标 Mac 后独立维护，开放哪些功能由它自己定，Mac 加功能时不要求同步
+- 硬要求：截图粘贴（Ctrl+V 存 PNG 再粘路径）和中文输入法 / 语音输入（`windows/src/terminal/input.ts` 接管输入框，只发定稿文字）不能退化
+- 开发：`cd windows && pnpm install && pnpm tauri dev`（Mac 上也能跑，用来调界面；建议临时改 `HOME` 免得碰真实的 `~/.glint` / `~/.claude`）；测试 `pnpm test`、`cd src-tauri && cargo test`；Rust 改动在 Mac 上可用 `cargo check --target x86_64-pc-windows-gnu` 检查 Windows 分支
+- Tauri 的 Rust crate 和 npm 包版本要对齐（主次版本一致），否则 tauri CLI 报错
+- 发版：push `main` 且改了 `windows/**` → `build-windows.yml` → 固定 Release `windows-latest`（prerelease，覆盖旧文件，附 `latest.json` 供应用内更新）。不要改成每次新开 Release：Mac 更新器只看最近 15 个 Release 找 DMG
+- 更新签名：secret `TAURI_SIGNING_PRIVATE_KEY`（minisign，和 Windows 代码签名无关），私钥备份在本机 `~/.glint-signing/glint-windows-updater.key`，公钥在 `windows/src-tauri/tauri.conf.json`。换密钥会让已安装的版本收不到更新
+- 进度档案：`docs/tasks/windows-basic.md`
 
 ## 开发协议
 

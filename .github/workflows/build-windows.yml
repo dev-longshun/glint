@@ -1,0 +1,149 @@
+# Glint for Windows（windows/ 子目录，Tauri 2）
+#
+# push 到 main 且改了 windows/**（或手动 workflow_dispatch）时：
+#   1. 版本号 0.1.<run>（写进 tauri.conf.json）
+#   2. 在 windows 托管机上跑前端 / Rust 单元测试，打 NSIS 安装包
+#   3. 上传到固定的 Release `windows-latest`（prerelease，覆盖旧文件），
+#      并生成应用内更新用的 latest.json
+#
+# 只用一个固定 Release：Mac 版更新器只看最近 15 个 Release 找 DMG，
+# Windows 每次都新开 Release 会把 DMG 挤出去。
+#
+# 签名：secret TAURI_SIGNING_PRIVATE_KEY 是应用内更新的签名私钥（minisign，
+# 和 Windows 代码签名无关），备份在本机 ~/.glint-signing/glint-windows-updater.key，
+# 公钥在 windows/src-tauri/tauri.conf.json。没配置时照样出安装包，但不生成
+# latest.json，已安装的版本收不到更新。
+
+name: Build Windows
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "windows/**"
+      - ".github/workflows/build-windows.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-windows
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: Build + Release Windows installer
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+        working-directory: windows
+    env:
+      RELEASE_TAG: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: windows/pnpm-lock.yaml
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: windows/src-tauri -> target
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Frontend tests + type check
+        run: |
+          pnpm test
+          pnpm exec tsc --noEmit
+
+      - name: Rust tests
+        working-directory: windows/src-tauri
+        run: cargo test --locked
+
+      - name: Set version
+        id: version
+        run: |
+          set -euo pipefail
+          VERSION="0.1.${GITHUB_RUN_NUMBER}"
+          node -e '
+            const fs = require("fs");
+            const p = "src-tauri/tauri.conf.json";
+            const c = JSON.parse(fs.readFileSync(p, "utf8"));
+            c.version = process.argv[1];
+            if (!process.env.HAS_KEY) c.bundle.createUpdaterArtifacts = false;
+            fs.writeFileSync(p, JSON.stringify(c, null, 2));
+          ' "$VERSION"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "VERSION=$VERSION"
+          if [ -z "${HAS_KEY:-}" ]; then
+            echo "::warning::TAURI_SIGNING_PRIVATE_KEY 未配置：安装包可用，但不会生成应用内更新文件"
+          fi
+        env:
+          HAS_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' && '1' || '' }}
+
+      - name: Build installer
+        run: pnpm tauri build --bundles nsis
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
+
+      - name: Collect artifacts
+        id: artifacts
+        run: |
+          set -euo pipefail
+          VERSION="${{ steps.version.outputs.version }}"
+          DIR="src-tauri/target/release/bundle/nsis"
+          ls -la "$DIR"
+          SETUP="$(ls "$DIR"/*-setup.exe | head -1)"
+          NAME="Glint_${VERSION}_x64-setup.exe"
+          mkdir -p ../dist-windows
+          cp "$SETUP" "../dist-windows/$NAME"
+          if [ -f "$SETUP.sig" ]; then
+            SIG="$(cat "$SETUP.sig")"
+            URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${RELEASE_TAG}/${NAME}"
+            node -e '
+              const [version, sig, url] = process.argv.slice(1);
+              const out = {
+                version,
+                notes: "Glint for Windows " + version,
+                pub_date: new Date().toISOString().replace(/\.\d{3}Z$/, "Z"),
+                platforms: { "windows-x86_64": { signature: sig, url } },
+              };
+              require("fs").writeFileSync("../dist-windows/latest.json", JSON.stringify(out, null, 2));
+            ' "$VERSION" "$SIG" "$URL"
+          fi
+          ls -la ../dist-windows
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
+
+      - name: Publish to the windows-latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          VERSION="${{ steps.version.outputs.version }}"
+          NAME="${{ steps.artifacts.outputs.name }}"
+          NOTES="Glint for Windows ${VERSION}（commit ${GITHUB_SHA::7}）。下载 ${NAME} 安装；已安装的会在应用内提示更新。"
+          if ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release create "$RELEASE_TAG" --prerelease --target "$GITHUB_SHA" \
+              --title "Glint for Windows" --notes "$NOTES"
+          else
+            gh release edit "$RELEASE_TAG" --notes "$NOTES"
+          fi
+          # Drop older installers so the release only holds the current one.
+          gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name' \
+            | grep -E '^Glint_.*_x64-setup\.exe$' | grep -vx "$NAME" \
+            | while read -r old; do gh release delete-asset "$RELEASE_TAG" "$old" -y; done || true
+          gh release upload "$RELEASE_TAG" ../dist-windows/* --clobber

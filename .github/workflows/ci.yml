@@ -3,6 +3,10 @@ name: CI
 on:
   push:
     branches: [main]
+    # Windows 版（windows/）有自己的 build-windows.yml
+    paths-ignore:
+      - "windows/**"
+      - ".github/workflows/build-windows.yml"
   pull_request:
     branches: [main]
 
