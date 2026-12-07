@@ -1,5 +1,5 @@
 // One terminal = one xterm instance + one ConPTY session, created the first
-// time its tab is shown and kept alive (with its scrollback) while hidden.
+// time its pane is shown and kept alive (with its scrollback) while hidden.
 //
 // Performance with many terminals:
 // - hidden terminals sit in a display:none holder, where xterm pauses
@@ -13,6 +13,7 @@ import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { ipc } from "../lib/ipc";
+import { parseOsc7, parseOsc9 } from "../lib/shellCwd";
 import { themeById, xtermTheme } from "../lib/themes";
 import { useStore } from "../store";
 import { installInput } from "./input";
@@ -47,6 +48,8 @@ export class TermSession {
   private lastSize = { cols: 0, rows: 0 };
   private disposeInput: (() => void) | null = null;
   private fitFrame = 0;
+  /** When the shell was (re)started; agents may still be launching right after. */
+  spawnedAt = 0;
 
   constructor(
     readonly id: string,
@@ -80,9 +83,24 @@ export class TermSession {
         void ipc.openExternal(uri);
       }),
     );
-    this.term.onTitleChange((title) => useStore.getState().setTabTitle(this.id, title));
+    this.term.onTitleChange((title) => useStore.getState().setPaneTitle(this.id, title));
     this.term.onData((data) => this.write(data));
     this.term.onBinary((data) => this.write(data));
+    // Shell integration (src-tauri/src/pty.rs): the directory at each prompt.
+    const windows = env?.platform === "windows";
+    this.term.parser.registerOscHandler(9, (data) => {
+      const cwd = parseOsc9(data);
+      if (!cwd) return false;
+      useStore.getState().setPaneCwd(this.id, cwd);
+      return true;
+    });
+    this.term.parser.registerOscHandler(7, (data) => {
+      const cwd = parseOsc7(data, windows);
+      if (cwd) useStore.getState().setPaneCwd(this.id, cwd);
+      return true;
+    });
+    // Clicking into a split makes it the focused pane.
+    this.el.addEventListener("focusin", () => useStore.getState().focusPane(this.id));
   }
 
   write(data: string) {
@@ -91,7 +109,7 @@ export class TermSession {
   }
 
   /** Show in `slot` (opens / spawns on first use). */
-  async attach(slot: HTMLElement) {
+  async attach(slot: HTMLElement, focus = true) {
     slot.appendChild(this.el);
     if (!this.opened) {
       this.opened = true;
@@ -116,7 +134,7 @@ export class TermSession {
     this.fitNow();
     if (!this.spawned) await this.spawn();
     this.term.refresh(0, this.term.rows - 1);
-    this.focus();
+    if (focus) this.focus();
   }
 
   detach() {
@@ -173,10 +191,11 @@ export class TermSession {
   private async spawn() {
     const s = useStore.getState();
     this.spawned = true;
+    this.spawnedAt = Date.now();
     let firstOutput = true;
     try {
       await ipc.ptySpawn(
-        { id: this.id, cwd: this.cwd, cols: this.term.cols, rows: this.term.rows, shell: s.settings.shell },
+        { id: this.id, cwd: s.panes[this.id]?.cwd ?? this.cwd, cols: this.term.cols, rows: this.term.rows, shell: s.settings.shell },
         (bytes) => {
           this.term.write(bytes);
           if (firstOutput && this.startup) {
@@ -296,7 +315,13 @@ export function allSessions(): TermSession[] {
   return [...sessions.values()];
 }
 
-/** Drop sessions whose tabs no longer exist. */
+/** Panes whose shell started less than `ms` ago. */
+export function freshPanes(ms: number): Set<string> {
+  const cutoff = Date.now() - ms;
+  return new Set([...sessions.values()].filter((s) => s.spawnedAt > cutoff).map((s) => s.id));
+}
+
+/** Drop sessions whose panes no longer exist. */
 export function pruneSessions(liveIds: Set<string>) {
   for (const [id, s] of sessions) {
     if (!liveIds.has(id)) {

@@ -22,6 +22,12 @@ export interface HookStatus {
   configPath: string;
 }
 
+export interface AgentScan {
+  /** Panes whose shell was looked at; others weren't scanned. */
+  panes: string[];
+  agents: { pane: string; kind: "claude" | "codex"; args: string[] }[];
+}
+
 export interface FileStamp {
   name: string;
   mtimeMs: number;
@@ -42,6 +48,7 @@ export const ipc = {
   ptyWrite: (id: string, data: string) => invoke<void>("pty_write", { id, data }),
   ptyResize: (id: string, cols: number, rows: number) => invoke<void>("pty_resize", { id, cols, rows }),
   ptyKill: (id: string) => invoke<void>("pty_kill", { id }),
+  agentScan: () => invoke<AgentScan>("agent_scan"),
 
   clipboardReadForPaste: () => invoke<ClipboardPaste>("clipboard_read_for_paste"),
   clipboardWriteText: (text: string) => invoke<void>("clipboard_write_text", { text }),

@@ -181,6 +181,31 @@ export function SettingsDialog() {
             </div>
           </section>
           <section>
+            <h4>重启后恢复 Agent</h4>
+            <label className="check">
+              <input type="checkbox" checked={settings.restoreAgents} onChange={(e) => setSettings({ restoreAgents: e.target.checked })} />
+              重新打开 Glint 时，自动回到之前在跑的 Claude Code / Codex 会话（带原来的权限参数）
+            </label>
+            <label className="check">
+              <input
+                type="checkbox"
+                disabled={!settings.restoreAgents}
+                checked={settings.restoreSkipClaude}
+                onChange={(e) => setSettings({ restoreSkipClaude: e.target.checked })}
+              />
+              Claude Code 恢复时总是跳过权限确认（--dangerously-skip-permissions）
+            </label>
+            <label className="check">
+              <input
+                type="checkbox"
+                disabled={!settings.restoreAgents}
+                checked={settings.restoreSkipCodex}
+                onChange={(e) => setSettings({ restoreSkipCodex: e.target.checked })}
+              />
+              Codex 恢复时总是跳过权限确认（--dangerously-bypass-approvals-and-sandbox）
+            </label>
+          </section>
+          <section>
             <h4>Agent hook</h4>
             <Hooks />
           </section>

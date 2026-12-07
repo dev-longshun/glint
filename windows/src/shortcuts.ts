@@ -2,13 +2,15 @@
 // Ctrl+R, Ctrl+V…), so app actions use Ctrl+Shift, function keys, or
 // Ctrl+digit / Ctrl+Tab which terminal programs don't use.
 // Matched on `code` (physical key) so they work with a Chinese IME on.
-import { useStore } from "./store";
+import { useStore, visiblePaneId } from "./store";
 import { openNewWorkspace } from "./actions";
 
 export const shortcutList: [string, string][] = [
   ["Ctrl+Shift+N", "新建工作区"],
   ["Ctrl+Shift+T", "新建终端标签"],
-  ["Ctrl+Shift+W", "关闭当前标签"],
+  ["Ctrl+Shift+D / Ctrl+Shift+E", "左右 / 上下分屏"],
+  ["Ctrl+Shift+W", "关闭当前分屏（只剩一个时关标签）"],
+  ["Alt+方向键", "在分屏之间切换"],
   ["Ctrl+Tab / Ctrl+Shift+Tab", "切换标签"],
   ["Ctrl+1 … Ctrl+9", "切换工作区"],
   ["F2", "重命名工作区"],
@@ -38,10 +40,16 @@ export function handleAppShortcut(ev: KeyboardEvent): boolean {
         s.newTab();
         return true;
       case "KeyW": {
-        const ws = s.workspaces.find((w) => w.id === s.selectedId);
-        if (ws) s.closeTab(ws.activeTabId);
+        const pane = visiblePaneId(s);
+        if (pane) s.closePane(pane);
         return true;
       }
+      case "KeyD":
+        s.splitPane("row");
+        return true;
+      case "KeyE":
+        s.splitPane("col");
+        return true;
       case "KeyB":
         togglePanel("backlog");
         return true;
@@ -49,8 +57,8 @@ export function handleAppShortcut(ev: KeyboardEvent): boolean {
         togglePanel("folders");
         return true;
       case "KeyI": {
-        const ws = s.workspaces.find((w) => w.id === s.selectedId);
-        if (ws) s.setInputBar(s.inputBarFor ? null : ws.activeTabId);
+        const pane = visiblePaneId(s);
+        if (pane) s.setInputBar(s.inputBarFor ? null : pane);
         return true;
       }
       case "Tab":
@@ -84,6 +92,13 @@ export function handleAppShortcut(ev: KeyboardEvent): boolean {
       s.setSettingsOpen(true);
       return true;
     }
+  }
+  if (alt && !ctrl && !shift) {
+    const dir = ({ ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down" } as const)[
+      code as "ArrowLeft" | "ArrowRight" | "ArrowUp" | "ArrowDown"
+    ];
+    // With a single pane Alt+arrows stay with the terminal program.
+    if (dir) return s.moveFocus(dir);
   }
   if (!ctrl && !shift && !alt && code === "F2") {
     if (s.selectedId) s.setRenaming(s.selectedId);

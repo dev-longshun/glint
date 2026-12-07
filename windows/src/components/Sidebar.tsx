@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { statusLabel, isBusy } from "../lib/agentStatus";
 import { abbreviate, pin, samePath, unpin, useFolders } from "../lib/folderStore";
 import { ipc } from "../lib/ipc";
-import { useStore, type Workspace } from "../store";
+import { workspacePanes, useStore, type Workspace } from "../store";
 import { openNewWorkspace } from "../actions";
 import { openMenu } from "./ContextMenu";
 import { elapsed, StatusDot, topStatus } from "./StatusDot";
@@ -24,7 +24,7 @@ function WorkspaceCard({ ws, index }: { ws: Workspace; index: number }) {
   const renaming = useStore((s) => s.renamingId === ws.id);
   const home = useStore((s) => s.env?.home ?? "");
   const favorites = useFolders((s) => s.data.favorites);
-  const states = ws.tabs.map((t) => agents[t.id]);
+  const states = workspacePanes(ws).map((id) => agents[id]);
   const status = topStatus(states);
   const busySince = states
     .filter((s) => s && isBusy(s.status))

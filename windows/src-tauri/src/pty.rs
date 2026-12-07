@@ -21,6 +21,8 @@ const FLUSH_EVERY: Duration = Duration::from_millis(8);
 const READ_CHUNK: usize = 64 * 1024;
 
 struct Session {
+    /// The shell's process id, root of the tree `procs::scan` walks.
+    pid: Option<u32>,
     master: Box<dyn MasterPty + Send>,
     writer: Box<dyn Write + Send>,
     killer: Box<dyn ChildKiller + Send + Sync>,
@@ -113,6 +115,7 @@ impl PtyManager {
         let writer = pair.master.take_writer().map_err(|e| format!("writer: {e}"))?;
 
         let session = Arc::new(Mutex::new(Session {
+            pid: child.process_id(),
             master: pair.master,
             writer,
             killer: child.clone_killer(),
@@ -235,6 +238,15 @@ impl PtyManager {
         }
     }
 
+    /// (pane id, shell pid) for every live terminal.
+    pub fn shell_pids(&self) -> Vec<(String, u32)> {
+        self.sessions
+            .lock()
+            .iter()
+            .filter_map(|(id, s)| s.lock().pid.map(|pid| (id.clone(), pid)))
+            .collect()
+    }
+
     fn get(&self, id: &str) -> Result<Arc<Mutex<Session>>, String> {
         self.sessions
             .lock()
@@ -259,10 +271,16 @@ fn shell_command(choice: &str) -> CommandBuilder {
         };
         let mut cmd = CommandBuilder::new(&program);
         let lower = program.to_ascii_lowercase();
+        // Shell integration: report the current directory at every prompt
+        // (OSC 9;9 like Windows Terminal, OSC 7 for bash) so new tabs and
+        // splits open where you are, and restore puts you back there.
         if lower.ends_with("pwsh.exe") || lower.ends_with("powershell.exe") {
-            cmd.arg("-NoLogo");
+            cmd.args(["-NoLogo", "-NoExit", "-EncodedCommand", &encode_ps(PWSH_INTEGRATION)]);
+        } else if lower.ends_with("cmd.exe") {
+            cmd.env("PROMPT", "$E]9;9;\"$P\"$E\\$P$G");
         } else if lower.ends_with("bash.exe") {
             cmd.args(["--login", "-i"]);
+            cmd.env("PROMPT_COMMAND", r#"printf '\033]7;file://%s%s\007' "$HOSTNAME" "$PWD""#);
         }
         cmd
     }
@@ -274,6 +292,38 @@ fn shell_command(choice: &str) -> CommandBuilder {
         cmd.arg("-l");
         cmd
     }
+}
+
+/// Wraps the user's own prompt (profile, oh-my-posh…) instead of replacing it.
+#[cfg(windows)]
+const PWSH_INTEGRATION: &str = r#"
+$global:__GlintPrompt = $function:prompt
+function global:prompt {
+  $loc = $executionContext.SessionState.Path.CurrentLocation
+  if ($loc.Provider.Name -eq 'FileSystem') {
+    [Console]::Write("$([char]27)]9;9;`"$($loc.ProviderPath)`"$([char]27)\")
+  }
+  & $global:__GlintPrompt
+}
+"#;
+
+/// `-EncodedCommand` takes base64 of UTF-16LE: no quoting problems at all.
+pub fn encode_ps(script: &str) -> String {
+    let bytes: Vec<u8> = script.encode_utf16().flat_map(|u| u.to_le_bytes()).collect();
+    base64(&bytes)
+}
+
+pub fn base64(bytes: &[u8]) -> String {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity((bytes.len() + 2) / 3 * 4);
+    for c in bytes.chunks(3) {
+        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
+        out.push(T[(n >> 18) as usize & 63] as char);
+        out.push(T[(n >> 12) as usize & 63] as char);
+        out.push(if c.len() > 1 { T[(n >> 6) as usize & 63] as char } else { '=' });
+        out.push(if c.len() > 2 { T[n as usize & 63] as char } else { '=' });
+    }
+    out
 }
 
 #[cfg(windows)]
@@ -318,5 +368,17 @@ pub fn available_shells() -> Vec<(&'static str, bool)> {
     #[cfg(not(windows))]
     {
         vec![("pwsh", false), ("powershell", false), ("cmd", false), ("gitbash", false)]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn base64_matches_reference() {
+        assert_eq!(super::base64(b"Man"), "TWFu");
+        assert_eq!(super::base64(b"Ma"), "TWE=");
+        assert_eq!(super::base64(b"M"), "TQ==");
+        // "a" as UTF-16LE, what PowerShell's -EncodedCommand expects
+        assert_eq!(super::encode_ps("a"), "YQA=");
     }
 }

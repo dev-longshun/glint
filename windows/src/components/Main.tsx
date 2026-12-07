@@ -1,8 +1,9 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { useStore, type Tab, type Workspace } from "../store";
+import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { activeTab, tabPanes, useStore, visiblePaneId, workspacePanes, type Tab, type Workspace } from "../store";
 import { getSession, peekSession } from "../terminal/session";
+import type { NodePath, PaneNode } from "../lib/paneTree";
 import { openMenu } from "./ContextMenu";
-import { StatusDot } from "./StatusDot";
+import { StatusDot, topStatus } from "./StatusDot";
 
 const AGENTS: { label: string; startup?: string }[] = [
   { label: "终端" },
@@ -10,29 +11,29 @@ const AGENTS: { label: string; startup?: string }[] = [
   { label: "Codex", startup: "codex" },
 ];
 
-function tabLabel(tab: Tab, index: number): string {
-  const t = tab.title?.trim();
-  return t ? t : `终端 ${index + 1}`;
-}
-
 function TabBar({ ws }: { ws: Workspace }) {
   const agents = useStore((s) => s.agents);
   const exited = useStore((s) => s.exited);
+  const panes = useStore((s) => s.panes);
   const panelOpen = useStore((s) => s.settings.rightPanelOpen);
   const panelTab = useStore((s) => s.settings.rightPanelTab);
   const s = useStore.getState;
   const togglePanel = (tab: "backlog" | "folders") =>
     s().setSettings({ rightPanelOpen: !(panelOpen && panelTab === tab), rightPanelTab: tab });
+  const label = (tab: Tab, index: number) => panes[tab.activePaneId]?.title?.trim() || `终端 ${index + 1}`;
 
   return (
     <div className="tabbar">
       <div className="tabs">
         {ws.tabs.map((tab, i) => {
-          const agent = agents[tab.id];
+          const ids = tabPanes(tab);
+          const status = topStatus(ids.map((id) => agents[id]));
+          const allExited = ids.every((id) => exited[id]);
+          const title = label(tab, i);
           return (
             <div
               key={tab.id}
-              className={"tab" + (tab.id === ws.activeTabId ? " active" : "") + (exited[tab.id] ? " exited" : "")}
+              className={"tab" + (tab.id === ws.activeTabId ? " active" : "") + (allExited ? " exited" : "")}
               onMouseDown={(e) => {
                 if (e.button === 1) {
                   e.preventDefault();
@@ -40,23 +41,27 @@ function TabBar({ ws }: { ws: Workspace }) {
                 }
               }}
               onClick={() => s().selectTab(tab.id)}
-              onContextMenu={(e) =>
+              onContextMenu={(e) => {
+                s().selectTab(tab.id);
                 openMenu(e, [
-                  { label: "重新启动", onClick: () => void peekSession(tab.id)?.respawn() },
-                  { label: "关闭标签  Ctrl+Shift+W", danger: true, onClick: () => s().closeTab(tab.id) },
-                ])
-              }
-              title={tab.title || undefined}
+                  { label: "左右分屏  Ctrl+Shift+D", onClick: () => s().splitPane("row") },
+                  { label: "上下分屏  Ctrl+Shift+E", onClick: () => s().splitPane("col") },
+                  { label: "重新启动当前分屏", onClick: () => void peekSession(tab.activePaneId)?.respawn() },
+                  { label: "关闭标签", danger: true, onClick: () => s().closeTab(tab.id) },
+                ]);
+              }}
+              title={title}
             >
-              {agent && <StatusDot status={agent.status} />}
-              <span className="tab-title">{tabLabel(tab, i)}</span>
+              {status && <StatusDot status={status} />}
+              <span className="tab-title">{title}</span>
+              {ids.length > 1 && <span className="tab-count">{ids.length}</span>}
               <button
                 className="tab-close"
                 onClick={(e) => {
                   e.stopPropagation();
                   s().closeTab(tab.id);
                 }}
-                title="关闭"
+                title="关闭标签"
               >
                 ×
               </button>
@@ -80,6 +85,9 @@ function TabBar({ ws }: { ws: Workspace }) {
         </button>
       </div>
       <div className="tabbar-tools">
+        <button className="tool-btn" onClick={() => s().splitPane("row")} title="左右分屏  Ctrl+Shift+D（上下分屏 Ctrl+Shift+E）">
+          分屏
+        </button>
         <button className={"tool-btn" + (panelOpen && panelTab === "backlog" ? " active" : "")} onClick={() => togglePanel("backlog")} title="待办  Ctrl+Shift+B">
           待办
         </button>
@@ -91,30 +99,89 @@ function TabBar({ ws }: { ws: Workspace }) {
   );
 }
 
-/** Hosts the active tab's terminal; moves xterm elements in and out. */
-function TerminalSlot({ ws }: { ws: Workspace }) {
+/** One terminal of the split tree; moves its xterm element in and out. */
+function PaneLeaf({ id, wsCwd, focused }: { id: string; wsCwd: string; focused: boolean }) {
   const slot = useRef<HTMLDivElement>(null);
-  const tab = ws.tabs.find((t) => t.id === ws.activeTabId)!;
-  const exited = useStore((s) => s.exited[tab.id]);
+  const exited = useStore((s) => s.exited[id]);
 
   useLayoutEffect(() => {
     const el = slot.current;
     if (!el) return;
-    const session = getSession(tab.id, ws.cwd, tab.startup);
-    void session.attach(el);
+    const st = useStore.getState();
+    const info = st.panes[id];
+    const session = getSession(id, info?.cwd ?? wsCwd, info?.startup);
+    void session.attach(el, visiblePaneId(st) === id);
     return () => session.detach();
-  }, [tab.id, ws.cwd, tab.startup]);
+  }, [id, wsCwd]);
 
   return (
-    <div className="term-area">
+    <div className={"pane" + (focused ? " focused" : "")}>
       <div className="term-slot" ref={slot} />
       {exited && (
         <div className="term-exited">
           <span>进程已退出</span>
-          <button onClick={() => void peekSession(tab.id)?.respawn()}>重新启动</button>
-          <button onClick={() => useStore.getState().closeTab(tab.id)}>关闭标签</button>
+          <button onClick={() => void peekSession(id)?.respawn()}>重新启动</button>
+          <button onClick={() => useStore.getState().closePane(id)}>关闭</button>
         </div>
       )}
+    </div>
+  );
+}
+
+/** Drag handle between the two sides of a split. */
+function Divider({ tabId, path, dir }: { tabId: string; path: NodePath; dir: "row" | "col" }) {
+  const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const handle = e.currentTarget;
+    const box = handle.parentElement!.getBoundingClientRect();
+    handle.setPointerCapture(e.pointerId);
+    document.body.classList.add(dir === "row" ? "resizing-row" : "resizing-col");
+    const move = (ev: PointerEvent) => {
+      const ratio = dir === "row" ? (ev.clientX - box.left) / box.width : (ev.clientY - box.top) / box.height;
+      useStore.getState().setSplitRatio(tabId, path, ratio);
+    };
+    const up = () => {
+      handle.removeEventListener("pointermove", move);
+      handle.removeEventListener("pointerup", up);
+      handle.removeEventListener("pointercancel", up);
+      document.body.classList.remove("resizing-row", "resizing-col");
+    };
+    handle.addEventListener("pointermove", move);
+    handle.addEventListener("pointerup", up);
+    handle.addEventListener("pointercancel", up);
+  };
+  return <div className={`divider divider-${dir}`} onPointerDown={onPointerDown} />;
+}
+
+function PaneTree(props: { node: PaneNode; path: NodePath; tab: Tab; wsCwd: string; multi: boolean }) {
+  const { node, path, tab, wsCwd, multi } = props;
+  if (node.type === "leaf") {
+    return <PaneLeaf id={node.id} wsCwd={wsCwd} focused={multi && node.id === tab.activePaneId} />;
+  }
+  return (
+    <div className={`split split-${node.dir}`}>
+      <div className="split-side" style={{ flex: `0 0 calc(${node.ratio * 100}% - 2px)` }}>
+        <PaneTree {...props} node={node.a} path={path + "a"} />
+      </div>
+      <Divider tabId={tab.id} path={path} dir={node.dir} />
+      <div className="split-side" style={{ flex: "1 1 0" }}>
+        <PaneTree {...props} node={node.b} path={path + "b"} />
+      </div>
+    </div>
+  );
+}
+
+/** The selected tab's split layout. */
+function TerminalArea({ ws }: { ws: Workspace }) {
+  const tab = activeTab(ws);
+  // Keyboard focus follows the focused pane (split, Alt+arrows, tab switch).
+  useEffect(() => {
+    peekSession(tab.activePaneId)?.focus();
+  }, [tab.activePaneId]);
+  return (
+    <div className="term-area">
+      <PaneTree node={tab.root} path="" tab={tab} wsCwd={ws.cwd} multi={tab.root.type === "split"} />
     </div>
   );
 }
@@ -178,8 +245,8 @@ export function Main() {
   return (
     <main className="main">
       <TabBar ws={ws} />
-      <TerminalSlot ws={ws} />
-      {inputBarFor && ws.tabs.some((t) => t.id === inputBarFor) && <InputBar tabId={inputBarFor} />}
+      <TerminalArea ws={ws} />
+      {inputBarFor && workspacePanes(ws).includes(inputBarFor) && <InputBar tabId={inputBarFor} />}
     </main>
   );
 }

@@ -4,6 +4,7 @@ pub mod fsx;
 pub mod hook_report;
 pub mod hooks_install;
 pub mod paths;
+pub mod procs;
 pub mod pty;
 
 use serde::Serialize;
@@ -63,6 +64,27 @@ fn pty_resize(state: State<'_, AppState>, id: String, cols: u16, rows: u16) -> R
 #[tauri::command]
 fn pty_kill(state: State<'_, AppState>, id: String) {
     state.pty.kill(&id);
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AgentScan {
+    /// Terminals that were looked at (live shells). A pane not listed here
+    /// wasn't scanned, so "no agent found" says nothing about it.
+    panes: Vec<String>,
+    agents: Vec<procs::AgentProc>,
+}
+
+/// Agents running in the terminals right now, with their arguments.
+#[tauri::command]
+async fn agent_scan(state: State<'_, AppState>) -> Result<AgentScan, String> {
+    let shells = state.pty.shell_pids();
+    tauri::async_runtime::spawn_blocking(move || AgentScan {
+        panes: shells.iter().map(|(id, _)| id.clone()).collect(),
+        agents: procs::scan(&shells),
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -179,6 +201,7 @@ pub fn run() {
             pty_write,
             pty_resize,
             pty_kill,
+            agent_scan,
             clipboard_read_for_paste,
             clipboard_write_text,
             hooks_status,

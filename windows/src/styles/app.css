@@ -380,6 +380,99 @@ select:focus {
   position: absolute;
   inset: 0;
 }
+
+/* ── splits ────────────────────────────────────── */
+.term-area > .pane,
+.term-area > .split {
+  position: absolute;
+  inset: 0;
+}
+.split {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+.split-row {
+  flex-direction: row;
+}
+.split-col {
+  flex-direction: column;
+}
+.split-side {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.split-side > .pane {
+  position: absolute;
+  inset: 0;
+}
+.pane {
+  position: relative;
+}
+/* Which split has the keyboard: a thin accent line along its top. */
+.pane.focused::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 2px;
+  background: var(--accent);
+  opacity: 0.7;
+  pointer-events: none;
+}
+.divider {
+  flex: 0 0 4px;
+  position: relative;
+  z-index: 2;
+}
+.divider::before {
+  content: "";
+  position: absolute;
+  background: var(--divider);
+}
+.divider-row {
+  cursor: col-resize;
+}
+.divider-row::before {
+  top: 0;
+  bottom: 0;
+  left: 1.5px;
+  width: 1px;
+}
+.divider-col {
+  cursor: row-resize;
+}
+.divider-col::before {
+  left: 0;
+  right: 0;
+  top: 1.5px;
+  height: 1px;
+}
+.divider:hover::before {
+  background: var(--accent);
+}
+body.resizing-row,
+body.resizing-row * {
+  cursor: col-resize !important;
+  user-select: none;
+}
+body.resizing-col,
+body.resizing-col * {
+  cursor: row-resize !important;
+  user-select: none;
+}
+.tab-count {
+  font-size: 10px;
+  color: var(--text-3);
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--hover);
+}
 .term-host {
   position: absolute;
   inset: 0;

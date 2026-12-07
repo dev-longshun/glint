@@ -2,7 +2,8 @@ import { useEffect } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { useStore, visiblePaneId, type AgentEvent } from "./store";
+import { useStore, visiblePaneId, workspacePanes, type AgentEvent } from "./store";
+import { prepareForExit, startAgentWatch } from "./agentWatch";
 import { allSessions, peekSession, pruneSessions } from "./terminal/session";
 import { applyChrome, themeById } from "./lib/themes";
 import { handleAppShortcut } from "./shortcuts";
@@ -19,12 +20,13 @@ function useGlobalWiring() {
     unlisten.push(
       listen<{ id: string; code: number | null }>("pty-exit", (e) => {
         peekSession(e.payload.id)?.markExited();
-        if (useStore.getState().workspaces.some((w) => w.tabs.some((t) => t.id === e.payload.id))) {
-          useStore.getState().markExited(e.payload.id, true);
-        }
+        if (useStore.getState().panes[e.payload.id]) useStore.getState().markExited(e.payload.id, true);
       }),
     );
     unlisten.push(getCurrentWindow().onFocusChanged(({ payload }) => useStore.getState().setWindowFocused(payload)));
+    // Save which agents run where before closing; the window closes once this resolves.
+    unlisten.push(getCurrentWindow().onCloseRequested(() => prepareForExit()));
+    const stopWatch = startAgentWatch();
     // Files dropped anywhere on the window → their paths into the terminal.
     unlisten.push(
       getCurrentWebview().onDragDropEvent((e) => {
@@ -47,6 +49,7 @@ function useGlobalWiring() {
     document.fonts.addEventListener("loadingdone", onFonts);
     return () => {
       unlisten.forEach((p) => void p.then((f) => f()));
+      stopWatch();
       window.removeEventListener("keydown", onKey);
       document.fonts.removeEventListener("loadingdone", onFonts);
     };
@@ -63,10 +66,10 @@ function useGlobalWiring() {
     allSessions().forEach((s) => s.applyFontSize(fontSize));
   }, [fontSize]);
 
-  // Closed tabs → dispose their terminals.
+  // Closed tabs / panes → dispose their terminals.
   const workspaces = useStore((s) => s.workspaces);
   useEffect(() => {
-    pruneSessions(new Set(workspaces.flatMap((w) => w.tabs.map((t) => t.id))));
+    pruneSessions(new Set(workspaces.flatMap(workspacePanes)));
   }, [workspaces]);
 }
 

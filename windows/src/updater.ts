@@ -3,6 +3,7 @@
 // downloads the signed installer, runs it in passive mode and restarts.
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
+import { prepareForExit } from "./agentWatch";
 import { create } from "zustand";
 
 interface UpdaterState {
@@ -63,6 +64,8 @@ export const useUpdater = create<UpdaterState>((set, get) => ({
     let total = 0;
     let done = 0;
     try {
+      // On Windows the installer takes over and this process exits mid-call.
+      await prepareForExit();
       await update.downloadAndInstall((ev) => {
         if (ev.event === "Started") total = ev.data.contentLength ?? 0;
         if (ev.event === "Progress") {
