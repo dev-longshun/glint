@@ -4,8 +4,8 @@ import Foundation
 /// Fork: the to-do backlog behind the right-hand panel. The Assistant agent
 /// (and the user) write one Markdown file per to-do under ~/.glint/backlog/;
 /// the panel reads them back, and every change it makes rewrites only the
-/// lines it owns (`status`, `started`, `workspace`, `quadrant`, `rank`, the
-/// handoff prompt section), so whatever else the agent wrote survives untouched.
+/// lines it owns (`status`, `started`, `closed`, `workspace`, `quadrant`,
+/// `rank`, the handoff prompt section), so whatever else the agent wrote survives untouched.
 enum BacklogStatus: String, CaseIterable {
     case review = "待审核"
     case doing = "进行中"
@@ -51,7 +51,11 @@ struct BacklogItem: Identifiable, Equatable {
     var project: String?
     var status: BacklogStatus
     var created: String?
+    /// `2026-12-08 14:30` when the panel started it; older files (and the
+    /// Assistant's) may hold just the day.
     var started: String?
+    /// When it was marked 完成 / 放弃, same format. Read by the Recap page.
+    var closed: String?
     var workspace: UUID?
     var images: [String] = []
     var original: String = ""
@@ -96,8 +100,8 @@ enum BacklogDocument {
     /// Keys whose values are short scalars that may carry a trailing
     /// `# comment` (the template annotates them). Free-text keys like
     /// `title` keep any `#` they contain.
-    private static let commentedKeys: Set<String> = ["id", "weight", "status", "created", "started", "workspace", "images",
-                                                     "quadrant", "rank"]
+    private static let commentedKeys: Set<String> = ["id", "weight", "status", "created", "started", "closed", "workspace",
+                                                     "images", "quadrant", "rank"]
 
     static func lines(_ text: String) -> [String] {
         text.replacingOccurrences(of: "\r\n", with: "\n")
@@ -248,6 +252,7 @@ enum BacklogDocument {
             status: nonEmpty("status").flatMap(BacklogStatus.init(rawValue:)) ?? .todo,
             created: nonEmpty("created"),
             started: nonEmpty("started"),
+            closed: nonEmpty("closed"),
             workspace: nonEmpty("workspace").flatMap(UUID.init(uuidString:)),
             images: parsed.images.map { ($0 as NSString).expandingTildeInPath },
             original: parsed.original,
@@ -307,6 +312,7 @@ extension BacklogDocument {
         status: \(BacklogStatus.todo.rawValue)
         created: \(created)
         started:
+        closed:
         workspace:
         images:
         ---
@@ -683,12 +689,16 @@ final class BacklogStore: ObservableObject {
     @discardableResult
     func markDone(_ item: BacklogItem) -> Bool { close(item, as: .done) }
 
-    /// 完成 or 放弃: set the status, then move the file into done/.
+    /// 完成 or 放弃: set the status and the `closed` time, then move the
+    /// file into done/.
     @discardableResult
-    func close(_ item: BacklogItem, as status: BacklogStatus) -> Bool {
+    func close(_ item: BacklogItem, as status: BacklogStatus, now: Date = Date()) -> Bool {
         precondition(status.isClosed)
         knownPlacement[item.id] = nil
-        guard rewrite(item, { try BacklogDocument.setField($0, "status", status.rawValue) }) else {
+        guard rewrite(item, { text in
+            let text = try BacklogDocument.setField(text, "status", status.rawValue)
+            return try BacklogDocument.setField(text, "closed", Self.minuteString(now))
+        }) else {
             return false
         }
         let moved = (try? Self.move(item.url, into: doneDirectory)) != nil
@@ -788,12 +798,35 @@ final class BacklogStore: ObservableObject {
         NSPasteboard.general.setString(text, forType: .string)
     }
 
-    static func dayString(_ date: Date) -> String {
+    nonisolated static func dayString(_ date: Date) -> String {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
         f.calendar = Calendar(identifier: .gregorian)
         f.dateFormat = "yyyy-MM-dd"
         return f.string(from: date)
+    }
+
+    /// `2026-12-08 14:30`, local time: what `started` and `closed` hold.
+    nonisolated static func minuteString(_ date: Date) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.calendar = Calendar(identifier: .gregorian)
+        f.dateFormat = "yyyy-MM-dd HH:mm"
+        return f.string(from: date)
+    }
+
+    /// Reads `2026-12-08 14:30` or a bare `2026-12-08` (start of that day).
+    /// `hasTime` tells the two apart: only full values give a duration.
+    nonisolated static func parseStamp(_ value: String?) -> (date: Date, hasTime: Bool)? {
+        guard let value = value?.trimmingCharacters(in: .whitespaces), value.count >= 10 else { return nil }
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.calendar = Calendar(identifier: .gregorian)
+        f.dateFormat = "yyyy-MM-dd HH:mm"
+        if let date = f.date(from: String(value.prefix(16))) { return (date, true) }
+        f.dateFormat = "yyyy-MM-dd"
+        if let date = f.date(from: String(value.prefix(10))) { return (date, false) }
+        return nil
     }
 
     /// New workspace in the project folder, named after the to-do, prompt on
@@ -815,7 +848,7 @@ final class BacklogStore: ObservableObject {
         copy(item.prompt)
         let wrote = rewrite(item) { text in
             var text = try BacklogDocument.setField(text, "status", BacklogStatus.doing.rawValue)
-            text = try BacklogDocument.setField(text, "started", Self.dayString(today))
+            text = try BacklogDocument.setField(text, "started", Self.minuteString(today))
             return try BacklogDocument.setField(text, "workspace", workspaceID.uuidString)
         }
         guard wrote else { return .failure(.writeFailed) }
@@ -838,13 +871,7 @@ final class BacklogStore: ObservableObject {
         }
     }
 
-    func reveal(_ item: BacklogItem?) {
-        if let item {
-            NSWorkspace.shared.activateFileViewerSelecting([item.url])
-        } else if FileManager.default.fileExists(atPath: directory.path) {
-            NSWorkspace.shared.open(directory)
-        } else {
-            NSWorkspace.shared.open(directory.deletingLastPathComponent())
-        }
+    func reveal(_ item: BacklogItem) {
+        NSWorkspace.shared.activateFileViewerSelecting([item.url])
     }
 }

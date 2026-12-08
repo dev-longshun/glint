@@ -235,7 +235,8 @@ enum AssistantWorkspace {
     project: /Users/me/Desktop/Program/newapi
     status: 待审核        # 待审核 / 待办 / 进行中 / 搁置 / 完成 / 放弃
     created: 2026-12-03
-    started:              # 开工日期
+    started:              # 开工时间，2026-12-08 14:30
+    closed:               # 完成或放弃的时间，同样格式
     workspace:            # 开工后填 glint 返回的 workspace 标识
     images:               # 截图路径，没有就留空
       - /Users/me/.glint/backlog/assets/007-1.png
@@ -254,7 +255,9 @@ enum AssistantWorkspace {
     开工时整段复制给开发 Agent 的内容。
     ```
 
-    完成的待办把 `status` 改成 `完成`，然后移到 `~/.glint/backlog/done/`。我说不做了、不要了、是伪需求的，`status` 改成 `放弃`，同样移到 `done/`。
+    完成的待办把 `status` 改成 `完成`，然后移到 `~/.glint/backlog/done/`。我说不做了、不要了、是伪需求的，`status` 改成 `放弃`，同样移到 `done/`。两种都要先写 `closed: YYYY-MM-DD HH:mm`（本地时间，到分钟）再移动：面板的「回顾」页按它把待办归到哪一天、算历时。
+
+    `~/.glint/backlog/worklog.json` 是 Glint 记的各待办 Agent 干活时长，不要改它。待办没做完改回「待办」、以后再开工时沿用原编号，不要另记一条，时长按编号累计。
 
     头部还可能有两行是面板写的：`quadrant`（四象限：重要且紧急 / 重要不紧急 / 紧急不重要 / 不重要不紧急）和 `rank`（象限里的顺序，小的在上）。这是我在面板里拖出来的：
 
@@ -311,7 +314,7 @@ enum AssistantWorkspace {
     2. 按上面的规则检查占用
     3. `glint workspace new --cwd 项目目录 --name 名字`。名字取「项目-任务」的短形式，比如 `newapi-测速超时`
     4. 把交接提示词复制到剪贴板
-    5. 更新待办文件：`status: 进行中`、`started`、`workspace`
+    5. 更新待办文件：`status: 进行中`、`started`（`YYYY-MM-DD HH:mm`）、`workspace`
     6. 回复一句：「已新建「newapi-测速超时」，提示词在剪贴板。」有截图的再加一句：「提示词里附了 N 张截图的路径，开发 Agent 读不了图的话，把这几张拖进去。」
 
     ## 收尾

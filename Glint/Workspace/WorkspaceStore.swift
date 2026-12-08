@@ -2082,6 +2082,7 @@ final class WorkspaceStore: ObservableObject {
             // main actor — assumeIsolated avoids allocating a Task per fallback.
             MainActor.assumeIsolated {
                 guard let self else { return }
+                self.workLogTick()   // fork: agent time per to-do, for Recap
                 self.offlineIdleTerminals()
                 guard NSApp.isActive else { return }
                 self.captureCwdsFromLiveSurfaces()

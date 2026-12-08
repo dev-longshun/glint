@@ -383,7 +383,7 @@ private struct FolderRow: View {
 
 // MARK: - Tabs
 
-/// `To-dos │ Folders` in the right panel's header; the active page is bold.
+/// `To-dos │ Folders │ Recap` in the right panel's header; the active page is bold.
 struct SidePanelTabs: View {
     @Environment(\.tuiStyle) private var tui
     @AppStorage(SidePanel.tabKey) private var tab = SidePanelTab.backlog.rawValue
@@ -393,6 +393,8 @@ struct SidePanelTabs: View {
             item(.backlog, "To-dos")
             Text(verbatim: "│").foregroundStyle(TUIStyle.dimmer)
             item(.folders, "Folders")
+            Text(verbatim: "│").foregroundStyle(TUIStyle.dimmer)
+            item(.recap, "Recap")
         }
     }
 

@@ -99,10 +99,10 @@ struct ContentView: View {
                 // Terminal-colored, not sidebar glass: the panel is drawn as
                 // a TUI and sits on the terminal side of the window.
                 Group {
-                    if sidePanelTab == SidePanelTab.folders.rawValue {
-                        FoldersPanel()
-                    } else {
-                        BacklogPanel()
+                    switch SidePanelTab(rawValue: sidePanelTab) ?? .backlog {
+                    case .folders: FoldersPanel()
+                    case .recap: RecapPanel()
+                    case .backlog: BacklogPanel()
                     }
                 }
                     .frame(width: sidePanelEffectiveWidth)
@@ -542,14 +542,15 @@ struct ToolbarHeader: View {
                     }
                 }
                 let foldersShown = backlogOpen && sidePanelTab == SidePanelTab.folders.rawValue
+                let todosShown = backlogOpen && (SidePanelTab(rawValue: sidePanelTab) ?? .backlog) == .backlog
                 ToolbarIconButton(symbol: "folder",
                                   help: foldersShown ? "Hide Folders" : "Show Folders",
                                   active: foldersShown) {
                     SidePanel.toggle(.folders)
                 }
                 ToolbarIconButton(symbol: "checklist",
-                                  help: backlogOpen && !foldersShown ? "Hide To-dos" : "Show To-dos",
-                                  active: backlogOpen && !foldersShown) {
+                                  help: todosShown ? "Hide To-dos" : "Show To-dos",
+                                  active: todosShown) {
                     SidePanel.toggle(.backlog)
                 }
                 ToolbarIconButton(symbol: "command", help: "Command Palette (⌘⇧P)") {

@@ -56,12 +56,11 @@ struct BacklogPanel: View {
     private func header(_ tui: TUIStyle) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 6) {
-                SidePanelTabs()   // fork: To-dos │ Folders
+                SidePanelTabs()   // fork: To-dos │ Folders │ Recap
                 Spacer()
                 TUIButton(verbatim: "+ " + String(localized: "New"), help: "Add a to-do yourself", primary: true) {
                     BacklogReviewState.shared.compose()
                 }
-                TUIButton(verbatim: "Finder", help: "Show in Finder") { backlog.reveal(nil) }
                 TUIButton(verbatim: "✕", help: "Hide To-dos") { panelOpen = false }
             }
             // The notice floats over the capacity line instead of adding a
@@ -353,12 +352,8 @@ struct BacklogRow: View {
     }
 
     static func daysSince(_ day: String?) -> Int? {
-        guard let day, !day.isEmpty else { return nil }
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.calendar = Calendar(identifier: .gregorian)
-        f.dateFormat = "yyyy-MM-dd"
-        guard let date = f.date(from: day) else { return nil }
+        // `started` may carry a time (`2026-12-08 14:30`); only the day counts.
+        guard let date = BacklogStore.parseStamp(day)?.date else { return nil }
         return daysSince(date)
     }
 

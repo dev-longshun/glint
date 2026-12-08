@@ -348,6 +348,15 @@ struct CommandPalette: View {
             tint: actionTint,
             action: { DispatchQueue.main.async { SidePanel.showFoldersWithFocus() } }
         ))
+        // Fork: the right panel's Recap page.
+        items.append(.action(
+            title: "Daily Recap",
+            subtitle: "Look back at the to-dos you finished each day",
+            symbol: "calendar",
+            shortcut: "",
+            tint: actionTint,
+            action: { DispatchQueue.main.async { SidePanel.show(.recap) } }
+        ))
         items.append(.action(
             title: "Copy Path",
             subtitle: "Copy the focused pane's directory",

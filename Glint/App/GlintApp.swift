@@ -218,6 +218,7 @@ struct GlintApp: App {
                 Button("Show or Hide To-dos") { SidePanel.toggle(.backlog) }
                 Button("Favorite Folders") { SidePanel.toggleFoldersWithFocus() }
                     .keyboardShortcut(shortcuts.chord(for: .favoriteFolders))
+                Button("Daily Recap") { SidePanel.toggle(.recap) }
                 Button("Command Palette") {
                     workspaceStore.commandPaletteOpen.toggle()
                 }

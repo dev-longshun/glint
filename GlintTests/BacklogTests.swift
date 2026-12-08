@@ -169,7 +169,7 @@ final class BacklogTests: XCTestCase {
         let started = try XCTUnwrap(backlog.item(id: todo.id))
         XCTAssertEqual(started.status, .doing)
         XCTAssertEqual(started.workspace, id)
-        XCTAssertEqual(started.started, BacklogStore.dayString(day))
+        XCTAssertEqual(started.started, BacklogStore.minuteString(day))
         let saved = try String(contentsOf: started.url, encoding: .utf8)
         XCTAssertTrue(saved.contains("extra: keep me"))
         XCTAssertTrue(saved.contains("## 备注\n\n在做 Glint 时想到的"))

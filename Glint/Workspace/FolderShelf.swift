@@ -332,6 +332,8 @@ final class FolderShelf: ObservableObject {
 enum SidePanelTab: String {
     case backlog
     case folders
+    /// Daily recap of finished to-dos (RecapPanel).
+    case recap
 }
 
 @MainActor
