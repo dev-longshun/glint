@@ -8518,17 +8518,6 @@
         }
       }
     },
-    "Drag cards between groups · Right-click for more": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "拖动卡片换组 · 右键看更多操作"
-          }
-        }
-      }
-    },
     "In progress %lld/%lld": {
       "extractionState": "manual",
       "localizations": {
@@ -8547,17 +8536,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "名额已满"
-          }
-        }
-      }
-    },
-    "No to-dos yet": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "还没有待办"
           }
         }
       }
@@ -8811,17 +8789,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "复制提示词"
-          }
-        }
-      }
-    },
-    "Move To": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "移到"
           }
         }
       }
@@ -9141,17 +9108,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "同时进行的待办"
-          }
-        }
-      }
-    },
-    "Moves the file to done/": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "文件移到 done/"
           }
         }
       }
@@ -9735,6 +9691,226 @@
           "stringUnit": {
             "state": "translated",
             "value": "清空筛选"
+          }
+        }
+      }
+    },
+    "Dropped": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "放弃"
+          }
+        }
+      }
+    },
+    "Important & Urgent": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重要且紧急"
+          }
+        }
+      }
+    },
+    "Important, Not Urgent": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重要不紧急"
+          }
+        }
+      }
+    },
+    "Urgent, Not Important": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "紧急不重要"
+          }
+        }
+      }
+    },
+    "Neither": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "不重要不紧急"
+          }
+        }
+      }
+    },
+    "Do now": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "马上做"
+          }
+        }
+      }
+    },
+    "Schedule it": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "排时间做"
+          }
+        }
+      }
+    },
+    "Make it quick": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "速战速决"
+          }
+        }
+      }
+    },
+    "Maybe never": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可以不做"
+          }
+        }
+      }
+    },
+    "Inbox": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "收件箱"
+          }
+        }
+      }
+    },
+    "not in a quadrant": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "还没分象限"
+          }
+        }
+      }
+    },
+    "Drop here": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拖到这里"
+          }
+        }
+      }
+    },
+    "Move to Quadrant": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移到象限"
+          }
+        }
+      }
+    },
+    "Back to Inbox": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移回收件箱"
+          }
+        }
+      }
+    },
+    "Put %@ back in its quadrant (the file was overwritten).": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 的象限被覆盖了，已补回。"
+          }
+        }
+      }
+    },
+    "Drag to resize · Double-click to reset": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拖动调整宽度 · 双击恢复默认"
+          }
+        }
+      }
+    },
+    "Park": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "搁置"
+          }
+        }
+      }
+    },
+    "Unpark": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取消搁置"
+          }
+        }
+      }
+    },
+    "Drop": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "放弃"
+          }
+        }
+      }
+    },
+    "New to-dos land here. Drag one into a quadrant; drop it back here to take it out. Right-click to park or drop.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新待办先到这里。拖进象限排优先级，拖回这里就移出象限；右键可以搁置或放弃。"
           }
         }
       }

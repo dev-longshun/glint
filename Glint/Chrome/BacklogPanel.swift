@@ -1,59 +1,42 @@
 import AppKit
 import SwiftUI
 
-/// Fork: right-hand to-do panel over ~/.glint/backlog. The Assistant agent
-/// writes the files; this panel is where the user reviews prompts, drags
-/// entries between states and starts work. Drawn in the terminal's own
-/// font and ANSI colors so it reads like a TUI next to the panes, not like
-/// a macOS sidebar. Mounted from ContentView only.
+/// Fork: right-hand to-do panel over ~/.glint/backlog, laid out as an
+/// Eisenhower board: an inbox for what isn't sorted yet, four quadrants the
+/// user drags cards into (and orders by dragging). Status shows on each
+/// card instead of grouping them, and changes from the card's right-click
+/// menu: park / drop in the inbox, back to to-do / done in a quadrant.
+/// Wide panels get the 2×2 grid (the rules between inbox and grid, and
+/// between the two rows, drag to resize), narrow ones the same lanes stacked. Drawn in the terminal's own font and ANSI
+/// colors so it reads like a TUI next to the panes. Mounted from
+/// ContentView only.
 struct BacklogPanel: View {
     @EnvironmentObject var store: WorkspaceStore
     @ObservedObject private var backlog = BacklogStore.shared
     @AppStorage(BacklogStore.panelOpenKey) private var panelOpen = false
+    @StateObject private var drag = BacklogDragState()
     @State private var expanded: Set<String> = []
-    @State private var collapsed: Set<BacklogStatus> = [.parked]
-    /// Drop board: while a drag is over the list, the list is swapped for
-    /// five equal-height targets so nothing resizes under the pointer.
-    @State private var listTargeted = false
-    @State private var zoneTargeted: BacklogStatus?
-    @State private var boardShown = false
-    @State private var boardHide: DispatchWorkItem?
-
-    private var groups: [BacklogStatus] { [.review, .doing, .todo, .parked] }
+    @State private var collapsedLanes: Set<BacklogLane> = []
+    @AppStorage(SidePanel.inboxShareKey) private var inboxShare = SidePanel.defaultInboxShare
+    @AppStorage(SidePanel.topRowShareKey) private var topRowShare = SidePanel.defaultTopRowShare
+    /// Heights when a divider drag began; the drag offsets from these.
+    @State private var dragStart: SidePanel.BoardHeights?
 
     var body: some View {
         let tui = TUIStyle(store: store)
         VStack(alignment: .leading, spacing: 0) {
             header(tui)
             TUIRule()
-            ScrollView {
-                VStack(alignment: .leading, spacing: 10) {
-                    if backlog.items.isEmpty {
-                        emptyState(tui)
-                    } else {
-                        ForEach(groups, id: \.self) { status in group(status, tui) }
-                        unreadableGroup(tui)
-                    }
+            unreadableGroup(tui)
+            GeometryReader { geo in
+                if geo.size.width >= SidePanel.matrixMinWidth {
+                    wideBoard(height: geo.size.height)
+                        .frame(width: geo.size.width, height: geo.size.height)
+                } else {
+                    narrowBoard
+                        .frame(width: geo.size.width, height: geo.size.height)
                 }
-                .padding(.vertical, 10)
             }
-            .opacity(boardShown ? 0 : 1)
-            // Catch-all target: only its hover matters, it switches the list
-            // to the drop board. Drops land on the board's zones.
-            .dropDestination(for: String.self) { _, _ in false } isTargeted: { on in
-                listTargeted = on
-                updateBoard()
-            }
-            .overlay {
-                if boardShown { dropBoard(tui).transition(.opacity) }
-            }
-            .animation(.easeOut(duration: 0.12), value: boardShown)
-            TUIRule()
-            Text("Drag cards between groups · Right-click for more")
-                .foregroundStyle(TUIStyle.dim)
-                .lineLimit(1)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 7)
         }
         .font(tui.font)
         .foregroundStyle(TUIStyle.fg)
@@ -131,114 +114,94 @@ struct BacklogPanel: View {
         return i >= cap.limits.total ? TUIStyle.warn : BacklogStyle.color(.doing)
     }
 
-    private func emptyState(_ tui: TUIStyle) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("No to-dos yet").font(tui.bold)
-            Text("Tell the Assistant what you want done; it writes the to-do here for you to review.")
-                .foregroundStyle(TUIStyle.dim)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(.horizontal, 12)
-    }
+    // MARK: Board
 
-    // MARK: Drop board
-
-    private var boardZones: [BacklogStatus] { [.review, .doing, .todo, .parked, .done] }
-
-    private func dropBoard(_ tui: TUIStyle) -> some View {
-        VStack(spacing: 0) {
-            ForEach(boardZones, id: \.self) { status in
-                DropZone(status: status,
-                         count: status == .done ? nil : items(status).count,
-                         targeted: zoneTargeted == status)
-                    .dropDestination(for: String.self) { ids, _ in
-                        drop(ids, on: status)
-                    } isTargeted: { on in
-                        if on { zoneTargeted = status } else if zoneTargeted == status { zoneTargeted = nil }
-                        updateBoard()
-                    }
+    /// Inbox on top, then the 2×2 grid. Every area gets an exact height
+    /// from the panel's and the two stored shares, never from its cards, and
+    /// scrolls inside: a full quadrant can't push the others around. The
+    /// two rules drag to move space between areas.
+    private func wideBoard(height: CGFloat) -> some View {
+        let heights = SidePanel.boardHeights(total: height, inboxShare: inboxShare, topRowShare: topRowShare)
+        let room = heights.inbox + heights.top + heights.bottom
+        return VStack(spacing: 0) {
+            lane(.inbox, height: .fill)
+                .frame(height: heights.inbox)
+            BoardSplitter(
+                onBegin: { dragStart = heights },
+                onDrag: { dy in
+                    guard let start = dragStart, room > 0 else { return }
+                    inboxShare = Double((start.inbox + dy) / room)
+                    inboxShare = Double(SidePanel.boardHeights(total: height, inboxShare: inboxShare,
+                                                               topRowShare: topRowShare).inbox / room)
+                },
+                onEnd: { dragStart = nil },
+                onReset: { inboxShare = SidePanel.defaultInboxShare }
+            )
+            HStack(spacing: 0) {
+                lane(.quadrant(.urgentImportant), height: .fill)
+                TUIVRule()
+                lane(.quadrant(.important), height: .fill)
             }
+            .frame(height: heights.top)
+            BoardSplitter(
+                onBegin: { dragStart = heights },
+                onDrag: { dy in
+                    guard let start = dragStart else { return }
+                    let grid = start.top + start.bottom
+                    guard grid > 0 else { return }
+                    let wanted = min(max(start.top + dy, 0), grid)
+                    topRowShare = Double(wanted / grid)
+                    topRowShare = Double(SidePanel.boardHeights(total: height, inboxShare: inboxShare,
+                                                                topRowShare: topRowShare).top / grid)
+                },
+                onEnd: { dragStart = nil },
+                onReset: { topRowShare = SidePanel.defaultTopRowShare }
+            )
+            HStack(spacing: 0) {
+                lane(.quadrant(.urgent), height: .fill)
+                TUIVRule()
+                lane(.quadrant(.neither), height: .fill)
+            }
+            .frame(height: heights.bottom)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 7)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Theme.bgPane.opacity(store.terminalOpacity))
     }
 
-    /// Show the board while the pointer is over the list or any zone. Moving
-    /// from the list onto the board briefly reports neither, so hiding waits
-    /// a beat instead of flickering.
-    private func updateBoard() {
-        boardHide?.cancel()
-        if listTargeted || zoneTargeted != nil {
-            if !boardShown { boardShown = true }
-            return
-        }
-        let work = DispatchWorkItem { boardShown = false }
-        boardHide = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: work)
-    }
-
-    private func drop(_ ids: [String], on status: BacklogStatus) -> Bool {
-        boardHide?.cancel()
-        boardShown = false
-        zoneTargeted = nil
-        guard let id = ids.first, let item = backlog.item(id: id) else { return false }
-        // Out of the drop callback first: moving may raise an alert or the
-        // review card.
-        DispatchQueue.main.async {
-            if status == .done { backlog.markDone(item) }
-            else { BacklogActions.move(item, to: status, store: store) }
-        }
-        return true
-    }
-
-    // MARK: Groups
-
-    private func items(_ status: BacklogStatus) -> [BacklogItem] {
-        backlog.items.filter { $0.problem == nil && $0.status == status }
-    }
-
-    @ViewBuilder
-    private func group(_ status: BacklogStatus, _ tui: TUIStyle) -> some View {
-        let list = items(status)
-        // Review only shows when something waits; drops go through the
-        // drop board, which always has a review zone.
-        if status != .review || !list.isEmpty {
-            VStack(alignment: .leading, spacing: 2) {
-                groupHeader(status, count: list.count, tui)
-                if !collapsed.contains(status) {
-                    ForEach(list) { item in
-                        BacklogRow(item: item,
-                                   expanded: expanded.contains(item.id),
-                                   toggleExpanded: { toggle(item.id) })
-                    }
-                }
-                if list.isEmpty && !collapsed.contains(status) {
-                    (Text(verbatim: "┄┄ ") + Text("Empty") + Text(verbatim: " ┄┄"))
-                        .foregroundStyle(TUIStyle.dimmer)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 4)
+    /// Same lanes stacked, each collapsible; the whole panel scrolls.
+    private var narrowBoard: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(BacklogLane.all, id: \.self) { lane in
+                    self.lane(lane, height: .natural)
                 }
             }
+            .padding(.bottom, 8)
         }
     }
 
-    private func groupHeader(_ status: BacklogStatus, count: Int, _ tui: TUIStyle) -> some View {
-        HStack(spacing: 6) {
-            Text(verbatim: collapsed.contains(status) ? "▸" : "▾").foregroundStyle(TUIStyle.dim)
-            Text(BacklogStyle.title(status))
-                .font(tui.bold)
-                .foregroundStyle(BacklogStyle.color(status))
-            Text(verbatim: "\(count)").foregroundStyle(TUIStyle.dim)
-            Spacer()
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 2)
-        .contentShape(Rectangle())
-        .onTapGesture {
-            if collapsed.contains(status) { collapsed.remove(status) } else { collapsed.insert(status) }
-        }
+    private func lane(_ lane: BacklogLane, height: BacklogLaneView.Height) -> some View {
+        BacklogLaneView(
+            lane: lane,
+            items: BacklogBoard.lane(lane.quadrant, in: backlog.items),
+            height: height,
+            collapsed: height == .natural && collapsedLanes.contains(lane),
+            toggleCollapsed: height == .natural ? { toggleCollapsed(lane) } : nil,
+            emptyHint: lane == .inbox
+                ? (backlog.items.isEmpty
+                    ? "Tell the Assistant what you want done; it writes the to-do here for you to review."
+                    : "New to-dos land here. Drag one into a quadrant; drop it back here to take it out. Right-click to park or drop.")
+                : nil,
+            expanded: expanded,
+            toggleExpanded: toggle,
+            drag: drag,
+            onDrop: { id, before in
+                // Out of the drop callback first: the write reloads the list.
+                DispatchQueue.main.async { backlog.place(id, in: lane.quadrant, before: before) }
+            }
+        )
+    }
+
+    private func toggleCollapsed(_ lane: BacklogLane) {
+        if collapsedLanes.contains(lane) { collapsedLanes.remove(lane) } else { collapsedLanes.insert(lane) }
     }
 
     @ViewBuilder
@@ -247,7 +210,6 @@ struct BacklogPanel: View {
         if !broken.isEmpty {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
-                    Text(verbatim: "▾").foregroundStyle(TUIStyle.dim)
                     Text("Unreadable").font(tui.bold).foregroundStyle(TUIStyle.warn)
                     Text(verbatim: "\(broken.count)").foregroundStyle(TUIStyle.dim)
                 }
@@ -255,15 +217,18 @@ struct BacklogPanel: View {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Text(verbatim: "✗").foregroundStyle(TUIStyle.warn)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(verbatim: item.url.lastPathComponent)
+                            Text(verbatim: item.url.lastPathComponent).lineLimit(1)
                             Text(item.problem ?? "").foregroundStyle(TUIStyle.dim)
                                 .fixedSize(horizontal: false, vertical: true)
-                            HStack { Spacer(); TUIButton("Show in Finder") { backlog.reveal(item) } }
                         }
+                        Spacer(minLength: 4)
+                        TUIButton("Show in Finder") { backlog.reveal(item) }
                     }
                 }
             }
             .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            TUIRule()
         }
     }
 
@@ -274,7 +239,11 @@ struct BacklogPanel: View {
 
 // MARK: - Row
 
-private struct BacklogRow: View {
+/// One card: number + title (two lines at most until expanded), then
+/// project · age. Buttons slide over the meta line on hover so nothing
+/// moves under the pointer; clicking expands it with the prompt and every
+/// action. In progress gets a green edge.
+struct BacklogRow: View {
     @EnvironmentObject var store: WorkspaceStore
     @Environment(\.tuiStyle) private var tui
     @ObservedObject private var backlog = BacklogStore.shared
@@ -288,27 +257,41 @@ private struct BacklogRow: View {
     }
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
+        HStack(alignment: .firstTextBaseline, spacing: 7) {
             Text(verbatim: BacklogStyle.glyph(item.status))
                 .foregroundStyle(BacklogStyle.color(item.status))
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(alignment: .firstTextBaseline, spacing: 5) {
                     if let number = item.number {
                         Text(verbatim: "#\(number)").foregroundStyle(TUIStyle.dim)
                     }
                     Text(verbatim: item.title)
+                        .foregroundStyle(item.status == .parked ? TUIStyle.dim : TUIStyle.fg)
+                        .lineLimit(expanded ? nil : 2)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                if let meta { meta.lineLimit(2) }
+                metaLine
                 if item.status == .doing { workspaceLine }
-                if expanded, item.status != .review { promptPreview }
-                actions
+                if expanded {
+                    if item.status != .review { promptPreview }
+                    HStack(spacing: 6) {
+                        Spacer(minLength: 0)
+                        if item.status != .review { TUICopyButton { item.prompt } }
+                        actions
+                    }
+                }
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 5)
+        .padding(.leading, 10)
+        .padding(.trailing, 8)
+        .padding(.vertical, 4)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(hovering ? Theme.current.selectionBg.opacity(0.16) : Color.clear)
+        .background(tint)
+        .overlay(alignment: .leading) {
+            if item.status == .doing {
+                Rectangle().fill(BacklogStyle.color(.doing)).frame(width: 2)
+            }
+        }
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .onTapGesture {
@@ -319,11 +302,33 @@ private struct BacklogRow: View {
             Text(verbatim: "\(BacklogStyle.glyph(item.status)) \(item.title)")
                 .font(tui.font)
                 .foregroundStyle(TUIStyle.fg)
+                .lineLimit(1)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
                 .background(Theme.bgPane)
         }
         .contextMenu { menu }
+    }
+
+    private var tint: Color {
+        if hovering { return Theme.current.selectionBg.opacity(0.16) }
+        if item.status == .doing { return BacklogStyle.color(.doing).opacity(0.07) }
+        return .clear
+    }
+
+    /// Meta text, with the row's buttons laid over its right end on hover.
+    private var metaLine: some View {
+        HStack(spacing: 0) {
+            (meta ?? Text(verbatim: " ")).lineLimit(1)
+            Spacer(minLength: 0)
+        }
+        .overlay(alignment: .trailing) {
+            if hovering && !expanded {
+                HStack(spacing: 6) { actions }
+                    .padding(.leading, 8)
+                    .background(ZStack { Theme.bgPane; tint })
+            }
+        }
     }
 
     /// `project · age · n images`; nil when there's nothing to show.
@@ -354,23 +359,30 @@ private struct BacklogRow: View {
         f.calendar = Calendar(identifier: .gregorian)
         f.dateFormat = "yyyy-MM-dd"
         guard let date = f.date(from: day) else { return nil }
+        return daysSince(date)
+    }
+
+    static func daysSince(_ date: Date) -> Int {
         let cal = Calendar.current
         return max(0, cal.dateComponents([.day], from: cal.startOfDay(for: date), to: cal.startOfDay(for: Date())).day ?? 0)
     }
 
     @ViewBuilder
     private var workspaceLine: some View {
-        if let ws = workspace {
-            HStack(spacing: 6) {
-                Text(verbatim: "↳ \(ws.displayName)").lineLimit(1)
-                if store.selectedWorkspaceID == ws.id { Text("(current)").foregroundStyle(TUIStyle.dim) }
+        Group {
+            if let ws = workspace {
+                HStack(spacing: 6) {
+                    Text(verbatim: "↳ \(ws.displayName)").lineLimit(1)
+                    if store.selectedWorkspaceID == ws.id { Text("(current)").foregroundStyle(TUIStyle.dim) }
+                }
+                .foregroundStyle(TUIStyle.link)
+            } else if item.workspace != nil {
+                (Text(verbatim: "↳ ") + Text("Its workspace was closed")).foregroundStyle(TUIStyle.warn)
+            } else {
+                (Text(verbatim: "↳ ") + Text("No workspace yet")).foregroundStyle(TUIStyle.dim)
             }
-            .foregroundStyle(TUIStyle.link)
-        } else if item.workspace != nil {
-            (Text(verbatim: "↳ ") + Text("Its workspace was closed")).foregroundStyle(TUIStyle.warn)
-        } else {
-            (Text(verbatim: "↳ ") + Text("No workspace yet")).foregroundStyle(TUIStyle.dim)
         }
+        .lineLimit(1)
     }
 
     private var promptPreview: some View {
@@ -386,35 +398,37 @@ private struct BacklogRow: View {
 
     @ViewBuilder
     private var actions: some View {
-        HStack(spacing: 6) {
-            Spacer()
-            // Expanded: copy without opening a workspace, for when the work
-            // happens in a terminal that's already open.
-            if expanded, item.status != .review {
-                TUICopyButton { item.prompt }
+        switch item.status {
+        case .review:
+            TUIButton("Review Prompt", primary: true) {
+                BacklogReviewState.shared.open(item, mode: .review)
             }
-            switch item.status {
-            case .review:
-                TUIButton("Review Prompt", primary: true) {
-                    BacklogReviewState.shared.open(item, mode: .review)
-                }
-            case .doing:
-                if let ws = workspace {
-                    TUIButton("Go to Workspace") { store.selectWorkspace(ws.id) }
-                } else if item.workspace != nil {
-                    TUIButton("Back to To Do") { backlog.setStatus(item, .todo) }
-                } else {
-                    TUIButton("Start") { BacklogActions.requestStart(item, store: store) }
-                }
-                TUIButton("Done", primary: item.workspace != nil && workspace == nil) {
-                    backlog.markDone(item)
-                }
-            case .todo, .parked, .done:
-                TUIButton("Start", primary: true) { BacklogActions.requestStart(item, store: store) }
+        case .doing:
+            if let ws = workspace {
+                TUIButton("Go to Workspace") { store.selectWorkspace(ws.id) }
+            } else if item.workspace != nil {
+                TUIButton("Back to To Do") { backlog.setStatus(item, .todo) }
+            } else {
+                TUIButton("Start") { BacklogActions.requestStart(item, store: store) }
             }
+            TUIButton("Done", primary: item.workspace != nil && workspace == nil) {
+                backlog.markDone(item)
+            }
+        case .todo:
+            TUIButton("Start", primary: true) { BacklogActions.requestStart(item, store: store) }
+        case .parked:
+            TUIButton("Unpark", primary: true) { backlog.setStatus(item, .todo) }
+        case .done, .dropped:
+            EmptyView()
         }
     }
 
+    /// In a quadrant (parked cards show in the inbox whatever their file says).
+    private var inQuadrant: Bool { item.quadrant != nil && item.status != .parked }
+
+    /// Status changes live here, not on drop targets: park / drop in the
+    /// inbox, back to to-do / done in a quadrant (and for anything already
+    /// in progress, wherever it sits).
     @ViewBuilder
     private var menu: some View {
         if item.status == .review {
@@ -424,51 +438,35 @@ private struct BacklogRow: View {
         }
         Button("Copy Prompt") { backlog.copyPrompt(item) }
         Divider()
-        Menu("Move To") {
-            ForEach([BacklogStatus.review, .todo, .doing, .parked].filter { $0 != item.status }, id: \.self) { status in
-                Button(BacklogStyle.title(status)) { BacklogActions.move(item, to: status, store: store) }
-            }
-            Divider()
+        switch item.status {
+        case .doing:
+            Button("Back to To Do") { backlog.setStatus(item, .todo) }
             Button("Done") { backlog.markDone(item) }
+            Divider()
+        case .todo:
+            Button("Start") { BacklogActions.requestStart(item, store: store) }
+            if inQuadrant { Button("Done") { backlog.markDone(item) } }
+            Divider()
+        case .review, .parked, .done, .dropped:
+            EmptyView()
+        }
+        Menu("Move to Quadrant") {
+            ForEach(BacklogQuadrant.allCases.filter { !inQuadrant || $0 != item.quadrant }, id: \.self) { quadrant in
+                Button(BacklogStyle.title(quadrant)) { backlog.place(item.id, in: quadrant, before: nil) }
+            }
+        }
+        if inQuadrant {
+            Button("Back to Inbox") { backlog.place(item.id, in: nil, before: nil) }
+        } else {
+            if item.status == .parked {
+                Button("Unpark") { backlog.setStatus(item, .todo) }
+            } else {
+                Button("Park") { BacklogActions.move(item, to: .parked, store: store) }
+            }
+            Button("Drop") { backlog.close(item, as: .dropped) }
         }
         Divider()
         Button("Show in Finder") { backlog.reveal(item) }
-    }
-}
-
-// MARK: - Drop zone
-
-/// One equal-height target on the drop board.
-private struct DropZone: View {
-    @Environment(\.tuiStyle) private var tui
-    let status: BacklogStatus
-    let count: Int?
-    let targeted: Bool
-
-    var body: some View {
-        VStack(spacing: 4) {
-            HStack(spacing: 7) {
-                Text(verbatim: BacklogStyle.glyph(status))
-                    .foregroundStyle(targeted ? TUIStyle.link : BacklogStyle.color(status))
-                Text(BacklogStyle.title(status))
-                    .font(tui.bold)
-                    .foregroundStyle(targeted ? TUIStyle.link : TUIStyle.fg)
-                if let count {
-                    Text(verbatim: "\(count)").foregroundStyle(TUIStyle.dim)
-                }
-            }
-            if status == .done {
-                Text("Moves the file to done/").foregroundStyle(TUIStyle.dim)
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(targeted ? Theme.current.selectionBg.opacity(0.18) : Color.clear)
-        .overlay(Rectangle().strokeBorder(targeted ? TUIStyle.link : TUIStyle.dimmer,
-                                          lineWidth: targeted ? 1.5 : 1))
-        // Padding sits inside the hit area so the zones tile the board with
-        // no dead gaps between them.
-        .padding(.vertical, 3)
-        .contentShape(Rectangle())
     }
 }
 
@@ -624,6 +622,12 @@ struct TUIRule: View {
     }
 }
 
+struct TUIVRule: View {
+    var body: some View {
+        Rectangle().fill(TUIStyle.dimmer).frame(width: 1).opacity(0.6)
+    }
+}
+
 enum BacklogStyle {
     static func title(_ status: BacklogStatus) -> LocalizedStringKey {
         switch status {
@@ -632,6 +636,35 @@ enum BacklogStyle {
         case .todo: return "To Do"
         case .parked: return "Parked"
         case .done: return "Done"
+        case .dropped: return "Dropped"
+        }
+    }
+
+    static func title(_ quadrant: BacklogQuadrant) -> LocalizedStringKey {
+        switch quadrant {
+        case .urgentImportant: return "Important & Urgent"
+        case .important: return "Important, Not Urgent"
+        case .urgent: return "Urgent, Not Important"
+        case .neither: return "Neither"
+        }
+    }
+
+    /// What to do with that quadrant, shown dim next to its title.
+    static func hint(_ quadrant: BacklogQuadrant) -> LocalizedStringKey {
+        switch quadrant {
+        case .urgentImportant: return "Do now"
+        case .important: return "Schedule it"
+        case .urgent: return "Make it quick"
+        case .neither: return "Maybe never"
+        }
+    }
+
+    static func color(_ quadrant: BacklogQuadrant) -> Color {
+        switch quadrant {
+        case .urgentImportant: return TUIStyle.ansi(9)
+        case .important: return TUIStyle.ansi(14)
+        case .urgent: return TUIStyle.ansi(11)
+        case .neither: return TUIStyle.dim
         }
     }
 
@@ -642,6 +675,7 @@ enum BacklogStyle {
         case .todo: return "○"
         case .parked: return "◌"
         case .done: return "✓"
+        case .dropped: return "✗"
         }
     }
 
@@ -650,7 +684,7 @@ enum BacklogStyle {
         case .review: return TUIStyle.ansi(13)
         case .doing: return TUIStyle.ansi(10)
         case .todo: return TUIStyle.fg
-        case .parked, .done: return TUIStyle.dim
+        case .parked, .done, .dropped: return TUIStyle.dim
         }
     }
 }
@@ -659,10 +693,14 @@ enum BacklogStyle {
 
 @MainActor
 enum BacklogActions {
-    /// Drag / "Move To". A to-do still waiting for review can't skip it:
+    /// Right-click menu. A to-do still waiting for review can't skip it:
     /// moving it forward opens the review card instead.
     static func move(_ item: BacklogItem, to status: BacklogStatus, store: WorkspaceStore) {
         guard item.status != status else { return }
+        if status.isClosed {
+            BacklogStore.shared.close(item, as: status)
+            return
+        }
         if item.status == .review, status == .todo || status == .doing {
             BacklogReviewState.shared.open(item, mode: .review)
             return

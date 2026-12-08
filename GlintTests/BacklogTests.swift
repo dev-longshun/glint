@@ -268,4 +268,184 @@ final class BacklogTests: XCTestCase {
             XCTAssertEqual(try BacklogDocument.parse(text).fields["title"], title, title)
         }
     }
+    // MARK: Four-quadrant board
+
+    private func card(_ id: String, _ status: BacklogStatus = .todo, _ quadrant: BacklogQuadrant? = nil,
+                      rank: Int? = nil, number: Int? = nil) -> BacklogItem {
+        var item = BacklogItem(url: URL(fileURLWithPath: "/x/\(id)"), number: number,
+                               title: id, status: status)
+        item.quadrant = quadrant
+        item.rank = rank
+        return item
+    }
+
+    func testParsesQuadrantAndRankAndTheDroppedStatus() {
+        let url = URL(fileURLWithPath: "/x/007-a.md")
+        let text = sample.replacingOccurrences(of: "extra: keep me",
+                                               with: "extra: keep me\nquadrant: 重要不紧急   # 面板写\nrank: 20  # 面板写")
+        let item = BacklogDocument.item(url: url, text: text)
+        XCTAssertEqual(item.quadrant, .important)
+        XCTAssertEqual(item.rank, 20)
+        XCTAssertNil(BacklogDocument.item(url: url, text: sample).quadrant, "no line = inbox")
+
+        XCTAssertEqual(BacklogQuadrant(fileValue: "Q1"), .urgentImportant)
+        XCTAssertEqual(BacklogQuadrant(fileValue: "重要 不紧急"), .important)
+        XCTAssertNil(BacklogQuadrant(fileValue: "随便"))
+        let dropped = BacklogDocument.item(url: url, text: sample.replacingOccurrences(
+            of: "status: 待审核        # 待审核 / 待办 / 进行中 / 搁置", with: "status: 放弃"))
+        XCTAssertEqual(dropped.status, .dropped)
+        XCTAssertTrue(dropped.status.isClosed)
+    }
+
+    func testLaneShowsInProgressFirstThenByRankAndLeavesOthersOut() {
+        let items = [
+            card("a", .todo, .urgentImportant, rank: 10),
+            card("b", .doing, .urgentImportant, rank: 30),
+            card("c", .review, .urgentImportant, rank: 20),
+            card("d", .todo, .urgentImportant),
+            card("e", .parked, .urgentImportant, rank: 5),
+            card("f", .todo, .important, rank: 1),
+            card("g", .todo, nil, number: 9),
+            card("h", .review, nil, number: 2),
+        ]
+        XCTAssertEqual(BacklogBoard.lane(.urgentImportant, in: items).map(\.title), ["b", "a", "c", "d"],
+                       "parked leaves the quadrant; unranked go last")
+        XCTAssertEqual(BacklogBoard.lane(nil, in: items).map(\.title), ["h", "g", "e"],
+                       "inbox goes by number, parked at the bottom")
+    }
+
+    func testPlacementsRenumberTheLaneAndReturnOnlyWhatChanged() {
+        let items = [
+            card("a", .todo, .important, rank: 10),
+            card("b", .todo, .important, rank: 20),
+            card("c", .todo, .important, rank: 30),
+            card("n", .review, nil),
+            card("p", .doing, .important, rank: 5),
+        ]
+        // p (in progress) shows first: p a b c. Drop the new one above b.
+        let into = BacklogBoard.placements(moving: "n", to: .important, before: "b", in: items)
+        XCTAssertEqual(into.sortedByRank(), [
+            .init(id: "p", quadrant: .important, rank: 10),
+            .init(id: "a", quadrant: .important, rank: 20),
+            .init(id: "n", quadrant: .important, rank: 30),
+            .init(id: "b", quadrant: .important, rank: 40),
+            .init(id: "c", quadrant: .important, rank: 50),
+        ])
+
+        // Reorder inside the lane: c to the top still leaves p above it.
+        let reorder = BacklogBoard.placements(moving: "c", to: .important, before: "p", in: items)
+        XCTAssertEqual(reorder.sortedByRank().map(\.id), ["p", "c", "a", "b"])
+
+        // Back to the inbox clears both fields; already there → nothing.
+        XCTAssertEqual(BacklogBoard.placements(moving: "a", to: nil, before: nil, in: items),
+                       [.init(id: "a", quadrant: nil, rank: nil)])
+        XCTAssertEqual(BacklogBoard.placements(moving: "n", to: nil, before: nil, in: items), [])
+        // Dropping where it already is writes nothing.
+        let settled = [card("a", .todo, .neither, rank: 10), card("b", .todo, .neither, rank: 20)]
+        XCTAssertEqual(BacklogBoard.placements(moving: "b", to: .neither, before: nil, in: settled), [])
+    }
+
+    func testPlaceWritesOnlyQuadrantAndRankAndBringsParkedBack() throws {
+        let dir = try directory()
+        let parked = sample.replacingOccurrences(of: "status: 待审核        # 待审核 / 待办 / 进行中 / 搁置",
+                                                 with: "status: 搁置")
+        try Data(sample.utf8).write(to: dir.appendingPathComponent("007-a.md"))
+        try Data(parked.utf8).write(to: dir.appendingPathComponent("008-b.md"))
+        let backlog = BacklogStore(directory: dir)
+        backlog.reload()
+
+        XCTAssertTrue(backlog.place("007-a.md", in: .urgentImportant, before: nil))
+        let saved = try String(contentsOf: dir.appendingPathComponent("007-a.md"), encoding: .utf8)
+        let before = BacklogDocument.lines(sample)
+        let after = BacklogDocument.lines(saved)
+        XCTAssertEqual(after.count, before.count + 2)
+        XCTAssertEqual(Array(after.filter { !before.contains($0) }), ["quadrant: 重要且紧急", "rank: 10"])
+        XCTAssertTrue(saved.contains("extra: keep me\nquadrant: 重要且紧急\nrank: 10\n---"))
+        XCTAssertEqual(backlog.item(id: "007-a.md")?.status, .review, "sorting doesn't approve it")
+
+        XCTAssertTrue(backlog.place("008-b.md", in: nil, before: nil))
+        XCTAssertEqual(backlog.item(id: "008-b.md")?.status, .parked, "moving within the inbox keeps it parked")
+        XCTAssertTrue(backlog.place("008-b.md", in: .urgentImportant, before: "007-a.md"))
+        let b = try XCTUnwrap(backlog.item(id: "008-b.md"))
+        XCTAssertEqual(b.status, .todo, "parked card dropped on the board comes back")
+        XCTAssertEqual(BacklogBoard.lane(.urgentImportant, in: backlog.items).map(\.id), ["008-b.md", "007-a.md"])
+
+        XCTAssertTrue(backlog.place("007-a.md", in: nil, before: nil))
+        let a = try XCTUnwrap(backlog.item(id: "007-a.md"))
+        XCTAssertNil(a.quadrant)
+        XCTAssertNil(a.rank)
+    }
+
+    func testDroppedMovesIntoDone() throws {
+        let dir = try directory()
+        try Data(sample.utf8).write(to: dir.appendingPathComponent("007-a.md"))
+        let backlog = BacklogStore(directory: dir)
+        backlog.reload()
+        XCTAssertTrue(backlog.place("007-a.md", in: .urgent, before: nil))
+
+        XCTAssertTrue(backlog.close(try XCTUnwrap(backlog.item(id: "007-a.md")), as: .dropped))
+        XCTAssertTrue(backlog.items.isEmpty)
+        let moved = try String(contentsOf: backlog.doneDirectory.appendingPathComponent("007-a.md"), encoding: .utf8)
+        XCTAssertTrue(moved.contains("status: 放弃"))
+        XCTAssertTrue(moved.contains("quadrant: 紧急不重要"), "the rest of the file is kept")
+    }
+
+    func testAQuadrantLostToAnOverwriteIsPutBack() throws {
+        let dir = try directory()
+        let url = dir.appendingPathComponent("007-a.md")
+        try Data(sample.utf8).write(to: url)
+        let backlog = BacklogStore(directory: dir)
+        backlog.reload()
+        XCTAssertTrue(backlog.place("007-a.md", in: .important, before: nil))
+
+        // Something rewrote the whole file from an old copy.
+        let rewritten = sample.replacingOccurrences(of: "status: 待审核        # 待审核 / 待办 / 进行中 / 搁置",
+                                                    with: "status: 待办")
+        try Data(rewritten.utf8).write(to: url)
+        backlog.reload()
+        let item = try XCTUnwrap(backlog.item(id: "007-a.md"))
+        XCTAssertEqual(item.quadrant, .important)
+        XCTAssertEqual(item.rank, 10)
+        XCTAssertEqual(item.status, .todo, "their change stays")
+        XCTAssertNotNil(backlog.notice)
+
+        // Taken out on purpose from the panel → stays out.
+        XCTAssertTrue(backlog.place("007-a.md", in: nil, before: nil))
+        backlog.reload()
+        XCTAssertNil(backlog.item(id: "007-a.md")?.quadrant)
+    }
+
+    func testPanelWidthKeepsRoomForTheTerminal() {
+        XCTAssertEqual(SidePanel.effectiveWidth(stored: 560, window: 0, sidebar: 244), 560, "not measured yet")
+        XCTAssertEqual(SidePanel.effectiveWidth(stored: 560, window: 1512, sidebar: 244), 560)
+        XCTAssertEqual(SidePanel.effectiveWidth(stored: 560, window: 1200, sidebar: 244), 536)
+        XCTAssertEqual(SidePanel.effectiveWidth(stored: 560, window: 980, sidebar: 244), 316,
+                       "smallest window: below the grid width, so the board stacks")
+        XCTAssertEqual(SidePanel.effectiveWidth(stored: 560, window: 700, sidebar: 244), 300, "never below the minimum")
+        XCTAssertEqual(SidePanel.effectiveWidth(stored: 5000, window: 3000, sidebar: 0), 900)
+        XCTAssertEqual(SidePanel.effectiveWidth(stored: 10, window: 3000, sidebar: 0), 300)
+    }
+
+    func testBoardHeightsFollowTheSharesButKeepEveryAreaUsable() {
+        let even = SidePanel.boardHeights(total: 1002, inboxShare: 0.3, topRowShare: 0.5)
+        XCTAssertEqual(even, .init(inbox: 300, top: 350, bottom: 350), "2pt of rules come off first")
+
+        let tall = SidePanel.boardHeights(total: 1002, inboxShare: 0.1, topRowShare: 0.8)
+        XCTAssertEqual(tall, .init(inbox: 100, top: 720, bottom: 180))
+
+        // Dragged too far either way: every area keeps 60pt.
+        let squeezed = SidePanel.boardHeights(total: 1002, inboxShare: 0.99, topRowShare: 0.01)
+        XCTAssertEqual(squeezed, .init(inbox: 880, top: 60, bottom: 60))
+        let empty = SidePanel.boardHeights(total: 1002, inboxShare: 0, topRowShare: 1)
+        XCTAssertEqual(empty, .init(inbox: 60, top: 880, bottom: 60))
+
+        // A tiny panel splits evenly instead of going negative.
+        let tiny = SidePanel.boardHeights(total: 92, inboxShare: 0.9, topRowShare: 0.9)
+        XCTAssertEqual(tiny.inbox + tiny.top + tiny.bottom, 90)
+        XCTAssertTrue([tiny.inbox, tiny.top, tiny.bottom].allSatisfy { $0 >= 30 })
+    }
+}
+
+private extension Array where Element == BacklogBoard.Placement {
+    func sortedByRank() -> [BacklogBoard.Placement] { sorted { ($0.rank ?? 0) < ($1.rank ?? 0) } }
 }

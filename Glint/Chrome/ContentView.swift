@@ -8,7 +8,15 @@ struct ContentView: View {
     @AppStorage(BacklogStore.panelOpenKey) private var backlogOpen = false
     /// Fork: which page the right panel shows (To-dos / Folders).
     @AppStorage(SidePanel.tabKey) private var sidePanelTab = SidePanelTab.backlog.rawValue
+    /// Fork: the right panel's width (dragged on its left edge).
+    @AppStorage(SidePanel.widthKey) private var sidePanelWidth = SidePanel.defaultWidth
+    @State private var windowWidth: CGFloat = 0
     @ObservedObject private var backlogReview = BacklogReviewState.shared
+
+    private var sidePanelEffectiveWidth: CGFloat {
+        SidePanel.effectiveWidth(stored: sidePanelWidth, window: windowWidth,
+                                 sidebar: store.sidebarCollapsed ? 0 : 244)
+    }
 
     /// Photos-style chrome (glass on): no header band — the terminal runs to
     /// the top of the window and the toolbar floats over it as glass islands.
@@ -97,14 +105,22 @@ struct ContentView: View {
                         BacklogPanel()
                     }
                 }
-                    .frame(width: 300)
+                    .frame(width: sidePanelEffectiveWidth)
                     .overlay(alignment: .leading) {
                         Rectangle().fill(Theme.divider).frame(width: 1)
+                    }
+                    .overlay(alignment: .leading) {
+                        SidePanelResizeHandle(width: $sidePanelWidth, current: sidePanelEffectiveWidth)
                     }
                     .transition(.move(edge: .trailing).combined(with: .opacity))
             }
         }
         .ignoresSafeArea()
+        .background(GeometryReader { geo in
+            Color.clear
+                .onAppear { windowWidth = geo.size.width }
+                .onChange(of: geo.size.width) { _, width in windowWidth = width }
+        })
         .onAppear { installFieldDismissMonitor() }
         .onDisappear { removeFieldDismissMonitor() }
         // Root stays clear so the sidebar and terminal each own their backing
@@ -367,6 +383,42 @@ struct ContentView: View {
                     .opacity((appActive ? 0.22 : 0.46) * store.chromeOpacity)
             }
         }
+    }
+}
+
+/// Fork: the right panel's left edge. Drag to resize (stored, clamped to
+/// SidePanel's range); double-click goes back to the default width.
+private struct SidePanelResizeHandle: View {
+    @Binding var width: Double
+    let current: CGFloat
+    @State private var startWidth: CGFloat?
+    @State private var hovering = false
+
+    var body: some View {
+        Color.clear
+            .frame(width: 6)
+            .contentShape(Rectangle())
+            .background(NoDragSurface())
+            .onHover { inside in
+                guard inside != hovering else { return }
+                hovering = inside
+                if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
+            }
+            .onDisappear {
+                if hovering { NSCursor.pop(); hovering = false }
+            }
+            .gesture(
+                DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                    .onChanged { value in
+                        let start = startWidth ?? current
+                        if startWidth == nil { startWidth = start }
+                        let next = Double(start - value.translation.width)
+                        width = min(max(next, SidePanel.minWidth), SidePanel.maxWidth)
+                    }
+                    .onEnded { _ in startWidth = nil }
+            )
+            .onTapGesture(count: 2) { width = SidePanel.defaultWidth }
+            .help("Drag to resize · Double-click to reset")
     }
 }
 

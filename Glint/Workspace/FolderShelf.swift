@@ -338,6 +338,58 @@ enum SidePanelTab: String {
 enum SidePanel {
     static let tabKey = "glint.sidePanelTab"
 
+    /// Width the user dragged the panel to; both pages share it so switching
+    /// pages never reflows the terminal.
+    nonisolated static let widthKey = "glint.sidePanelWidth"
+    nonisolated static let defaultWidth: Double = 560
+    nonisolated static let minWidth: Double = 300
+    nonisolated static let maxWidth: Double = 900
+    /// Below this the to-do board stacks its quadrants in one column.
+    nonisolated static let matrixMinWidth: CGFloat = 520
+    /// Wide board: the inbox's share of the height, and the top quadrant
+    /// row's share of what's left. The user drags the rules between them;
+    /// cards never resize the areas.
+    nonisolated static let inboxShareKey = "glint.backlogInboxShare"
+    nonisolated static let topRowShareKey = "glint.backlogTopRowShare"
+    nonisolated static let defaultInboxShare: Double = 0.3
+    nonisolated static let defaultTopRowShare: Double = 0.5
+    /// No area is dragged smaller than this (a header and about one card).
+    nonisolated static let minAreaHeight: CGFloat = 60
+
+    struct BoardHeights: Equatable {
+        var inbox: CGFloat
+        var top: CGFloat
+        var bottom: CGFloat
+    }
+
+    /// Exact heights for the inbox and the two quadrant rows. `rules` is
+    /// the two 1pt dividers. Shares are clamped so every area keeps at
+    /// least `minAreaHeight` (or a third each when the panel is tiny).
+    nonisolated static func boardHeights(total: CGFloat, inboxShare: Double, topRowShare: Double,
+                                         rules: CGFloat = 2) -> BoardHeights {
+        let room = max(0, total - rules)
+        let least = min(minAreaHeight, (room / 3).rounded(.down))
+        func clamp(_ value: CGFloat, _ low: CGFloat, _ high: CGFloat) -> CGFloat {
+            min(max(value, low), max(low, high))
+        }
+        let inbox = clamp((room * CGFloat(inboxShare)).rounded(), least, room - 2 * least)
+        let grid = room - inbox
+        let top = clamp((grid * CGFloat(topRowShare)).rounded(), least, grid - least)
+        return BoardHeights(inbox: inbox, top: top, bottom: grid - top)
+    }
+    /// The panel gives way before the terminal gets narrower than this.
+    nonisolated static let terminalMinWidth: CGFloat = 420
+
+    /// Stored width, clamped to its range and to what the window can spare
+    /// next to the sidebar and a usable terminal (never below `minWidth`).
+    /// `window` 0 = not measured yet.
+    nonisolated static func effectiveWidth(stored: Double, window: CGFloat, sidebar: CGFloat) -> CGFloat {
+        let wanted = CGFloat(min(max(stored, minWidth), maxWidth))
+        guard window > 0 else { return wanted }
+        let room = window - sidebar - terminalMinWidth
+        return max(CGFloat(minWidth), min(wanted, room))
+    }
+
     static var isOpen: Bool { UserDefaults.standard.bool(forKey: BacklogStore.panelOpenKey) }
     static var tab: SidePanelTab {
         SidePanelTab(rawValue: UserDefaults.standard.string(forKey: tabKey) ?? "") ?? .backlog
