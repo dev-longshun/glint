@@ -217,25 +217,31 @@ struct SidebarView: View {
     }
 
     private var filteredAssistantWorkspaces: [Workspace] {
-        filteredWorkspaces(from: store.assistantWorkspace.map { [$0] } ?? [], applySort: false)
+        filteredWorkspaces(from: store.pinnedAssistantWorkspaces, applySort: false)
     }
 
-    /// Fork: the built-in Assistant workspace, shown without a header where
-    /// Settings → Assistant places it (above the main list, above the Bots
-    /// group, or at the very bottom). Not drag-reorderable and no ⌘n badge.
+    /// Fork: the built-in Assistant workspace and its Telegram twin right
+    /// below it, shown without a header where Settings → Assistant places them
+    /// (above the main list, above the Bots group, or at the very bottom).
+    /// Not drag-reorderable and no ⌘n badge.
     @ViewBuilder
     private var assistantSection: some View {
-        if let ws = filteredAssistantWorkspaces.first {
+        let pinned = filteredAssistantWorkspaces
+        if !pinned.isEmpty {
             let onTop = store.assistantPlacement == .top
-            WorkspaceCard(ws: ws,
-                          isDragging: false,
-                          shortcutBadge: nil,
-                          onReorderChange: { _ in },
-                          onReorderEnd: { })
-                .id(ws.id)
-                .padding(.horizontal, 10)
-                .padding(.top, onTop ? 2 : 6)
-                .padding(.bottom, onTop ? 4 : 0)
+            VStack(spacing: 6) {
+                ForEach(pinned) { ws in
+                    WorkspaceCard(ws: ws,
+                                  isDragging: false,
+                                  shortcutBadge: nil,
+                                  onReorderChange: { _ in },
+                                  onReorderEnd: { })
+                        .id(ws.id)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.top, onTop ? 2 : 6)
+            .padding(.bottom, onTop ? 4 : 0)
         }
     }
 
@@ -869,21 +875,21 @@ private struct WorkspaceCard: View {
                     Button("Reveal Worktree in Finder") { store.revealWorktreeInFinder(ws.id) }
                 }
                 Divider()
-                if !ws.isAssistant {
+                if !ws.isAssistant, !ws.isTelegramAssistant {
                     Button(ws.isBot ? "Move to Workspaces" : "Move to Bots") {
                         store.setWorkspaceIsBot(ws.id, !ws.isBot)
                     }
                 }
                 Button("Startup Command…") { store.promptStartupCommand(workspace: ws.id) }
                 // Fork: keep this folder one click away after the card is gone.
-                if !ws.isBot, !ws.isAssistant, let folder = store.shelfFolder(of: ws) {
+                if !ws.isBot, !ws.isAssistant, !ws.isTelegramAssistant, let folder = store.shelfFolder(of: ws) {
                     if FolderShelf.shared.isFavorite(folder) {
                         Button("Remove from Favorites") { FolderShelf.shared.unpin(folder) }
                     } else {
                         Button("Add to Favorites") { FolderShelf.shared.pin(folder) }
                     }
                 }
-                if ws.isBot,
+                if ws.isBot || ws.isTelegramAssistant,
                    BotRegistry.botName(fromStartupCommand: store.startupCommand(workspace: ws.id)) != nil {
                     Button("API Settings…") {
                         BotAPIConfigDialog.present(startupCommand: store.startupCommand(workspace: ws.id))

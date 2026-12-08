@@ -24,6 +24,9 @@ enum AssistantWorkspace {
     static let enabledKey = "glint.assistantEnabled"
     static let externalControlPromptedKey = "glint.assistantExternalControlPrompted"
     static let placementKey = "glint.assistantPlacement"
+    /// Name of the Assistant's Telegram bot in `tgbots/bots.json`; a workspace
+    /// attached to it is pinned below the Assistant.
+    static let telegramBotName = "assistant"
 
     static var defaultDirectory: URL {
         FileManager.default.homeDirectoryForCurrentUser

@@ -408,6 +408,16 @@ struct Workspace: Identifiable, Codable {
     /// when true.
     var isAssistant: Bool = false
 
+    /// Fork: the Assistant's Telegram twin — a workspace attached to the
+    /// `assistant` bot (`glint-attach.sh assistant`, see `BotRegistry`).
+    /// Derived from the startup command, not persisted: it is pinned right
+    /// below the Assistant and kept out of ⌘1…⌘9 like it.
+    var isTelegramAssistant: Bool {
+        panes.values.contains {
+            BotRegistry.botName(fromStartupCommand: $0.startupCommand) == AssistantWorkspace.telegramBotName
+        }
+    }
+
     var accent: Color {
         Color(hex: accentHex) ?? Color(red: 0.37, green: 0.36, blue: 0.90)
     }
@@ -3007,9 +3017,10 @@ final class WorkspaceStore: ObservableObject {
             postAttentionNotification(status: state.status, key: key)
         }
         syncDockBadge(for: key, oldStatus: oldStatus, newStatus: state.status, userIsWatching: userIsWatching)
-        // Bots answer in their own chat; relaying every reply would spam the
-        // confirmation bot.
-        if workspaces.first(where: { $0.id == key.workspace })?.isBot != true {
+        // Bots (and the Assistant's Telegram twin) answer in their own chat;
+        // relaying every reply would spam the confirmation bot.
+        let eventWorkspace = workspaces.first(where: { $0.id == key.workspace })
+        if eventWorkspace?.isBot != true, eventWorkspace?.isTelegramAssistant != true {
             ConfirmationRelay.shared.agentEvent(hook: hook, kind: kind, pane: Self.paneHandle(key),
                                                 message: info["message"] as? String,
                                                 userIsWatching: userIsWatching)
@@ -3241,7 +3252,7 @@ final class WorkspaceStore: ObservableObject {
     /// where the "Bots" group sits below it; the Assistant goes wherever
     /// `assistantPlacement` puts it.
     var activeWorkspaces: [Workspace] {
-        let assistant = assistantWorkspace.map { [$0] } ?? []
+        let assistant = pinnedAssistantWorkspaces
         switch assistantPlacement {
         case .top: return assistant + regularWorkspaces + botWorkspaces
         case .aboveBots: return regularWorkspaces + assistant + botWorkspaces
@@ -3257,17 +3268,31 @@ final class WorkspaceStore: ObservableObject {
 
     /// Active workspaces of the main sidebar list (everything but bots).
     var regularWorkspaces: [Workspace] {
-        workspaces.filter { !$0.archived && !$0.isBot && !$0.isAssistant }
+        let telegram = telegramAssistantWorkspace?.id
+        return workspaces.filter { !$0.archived && !$0.isBot && !$0.isAssistant && $0.id != telegram }
     }
 
     /// Active workspaces of the sidebar's "Bots" group.
     var botWorkspaces: [Workspace] {
-        workspaces.filter { !$0.archived && $0.isBot && !$0.isAssistant }
+        let telegram = telegramAssistantWorkspace?.id
+        return workspaces.filter { !$0.archived && $0.isBot && !$0.isAssistant && $0.id != telegram }
     }
 
     /// Fork: the pinned Assistant workspace, when there is one.
     var assistantWorkspace: Workspace? {
         workspaces.first { !$0.archived && $0.isAssistant }
+    }
+
+    /// Fork: the Assistant's Telegram twin (`Workspace.isTelegramAssistant`),
+    /// pinned even while the Assistant itself is switched off.
+    var telegramAssistantWorkspace: Workspace? {
+        workspaces.first { !$0.archived && !$0.isAssistant && $0.isTelegramAssistant }
+    }
+
+    /// Fork: the pinned pair as the sidebar shows it — the Assistant, then
+    /// its Telegram twin right below.
+    var pinnedAssistantWorkspaces: [Workspace] {
+        [assistantWorkspace, telegramAssistantWorkspace].compactMap { $0 }
     }
 
     var archivedWorkspaces: [Workspace] {
@@ -3680,7 +3705,7 @@ final class WorkspaceStore: ObservableObject {
     /// Assistant.
     func shelfWorkspaces(at path: String) -> [Workspace] {
         activeWorkspaces.filter { ws in
-            !ws.isBot && !ws.isAssistant
+            !ws.isBot && !ws.isAssistant && !ws.isTelegramAssistant
                 && (isAnchoredAt(ws, path) || shelfFolder(of: ws) == path)
         }
     }
@@ -3691,12 +3716,12 @@ final class WorkspaceStore: ObservableObject {
         let ordered = workspaces.filter { $0.id == selectedWorkspaceID }
             + activeWorkspaces.filter { $0.id != selectedWorkspaceID }
             + workspaces.filter { $0.archived }
-        return ordered.filter { !$0.isBot && !$0.isAssistant }.compactMap { shelfFolder(of: $0) }
+        return ordered.filter { !$0.isBot && !$0.isAssistant && !$0.isTelegramAssistant }.compactMap { shelfFolder(of: $0) }
     }
 
     private func noteShelfUse(_ id: UUID) {
         guard let ws = workspaces.first(where: { $0.id == id }),
-              !ws.isBot, !ws.isAssistant,
+              !ws.isBot, !ws.isAssistant, !ws.isTelegramAssistant,
               let path = shelfFolder(of: ws) else { return }
         FolderShelf.shared.noteUsed(path)
     }

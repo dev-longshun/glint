@@ -104,6 +104,48 @@ final class AssistantWorkspaceTests: XCTestCase {
         }
     }
 
+    func testTelegramAssistantIsPinnedBelowAssistant() throws {
+        try withAssistantEnabled {
+            let dir = try directory()
+            let store = WorkspaceStore(activity: PaneActivityStore())
+            let first = Workspace.fresh(name: "One", accentHex: "5E5CE6", symbol: "1")
+            var telegram = Workspace.fresh(name: "Assistant · TG", accentHex: "5E5CE6", symbol: "T")
+            let pane = try XCTUnwrap(telegram.selectedTab?.focusedPane)
+            telegram.panes[pane]?.startupCommand = "~/.claude/channels/tgbots/glint-attach.sh assistant"
+            let second = Workspace.fresh(name: "Two", accentHex: "5E5CE6", symbol: "2")
+            var bot = Workspace.fresh(name: "Ledger", accentHex: "5E5CE6", symbol: "L")
+            bot.isBot = true
+            let botPane = try XCTUnwrap(bot.selectedTab?.focusedPane)
+            bot.panes[botPane]?.startupCommand = "~/.claude/channels/tgbots/glint-attach.sh ledger"
+            store.workspaces = [first, telegram, second, bot]
+            store.selectedWorkspaceID = first.id
+
+            XCTAssertTrue(telegram.isTelegramAssistant)
+            XCTAssertFalse(bot.isTelegramAssistant)
+            XCTAssertTrue(store.ensureAssistantWorkspace(directory: dir))
+            let assistant = try XCTUnwrap(store.assistantWorkspace)
+            XCTAssertEqual(store.telegramAssistantWorkspace?.id, telegram.id)
+            XCTAssertEqual(store.regularWorkspaces.map(\.id), [first.id, second.id])
+            XCTAssertEqual(store.numberedWorkspaces.map(\.id), [first.id, second.id, bot.id],
+                           "neither Assistant takes a ⌘n number")
+
+            store.assistantPlacement = .top
+            XCTAssertEqual(store.activeWorkspaces.map(\.id), [assistant.id, telegram.id, first.id, second.id, bot.id])
+            store.assistantPlacement = .aboveBots
+            XCTAssertEqual(store.activeWorkspaces.map(\.id), [first.id, second.id, assistant.id, telegram.id, bot.id])
+            store.assistantPlacement = .bottom
+            XCTAssertEqual(store.activeWorkspaces.map(\.id), [first.id, second.id, bot.id, assistant.id, telegram.id])
+
+            store.assistantEnabled = false
+            XCTAssertEqual(store.pinnedAssistantWorkspaces.map(\.id), [telegram.id],
+                           "the Telegram twin stays pinned without the Assistant")
+            XCTAssertFalse(store.regularWorkspaces.contains { $0.id == telegram.id })
+
+            store.archiveWorkspace(telegram.id)
+            XCTAssertNil(store.telegramAssistantWorkspace)
+        }
+    }
+
     func testExistingWorkspaceInAssistantFolderIsAdopted() throws {
         try withAssistantEnabled {
             let dir = try directory()
