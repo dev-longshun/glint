@@ -20,6 +20,7 @@
 		11AB712CD3F25FE8A034F205 /* GitService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 39F54835E4A44EC88236EFBE /* GitService.swift */; };
 		13AC17938923BB8529C11CAA /* ConfirmationRelay.swift in Sources */ = {isa = PBXBuildFile; fileRef = A45B9324528D1CB15CF024C9 /* ConfirmationRelay.swift */; };
 		164C6F51683CE7942393E816 /* GitDiff.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7039488F4C2F75498E461311 /* GitDiff.swift */; };
+		16F5A5C4F370984227BB8247 /* BacklogMatrix.swift in Sources */ = {isa = PBXBuildFile; fileRef = 03F0068295381D6846A7D850 /* BacklogMatrix.swift */; };
 		175E069EE844FB32C6EE51BB /* Persistence.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8EDE0D7C434B8E9C76C4A297 /* Persistence.swift */; };
 		17BE3ADDB2BD23E6BF4A299B /* BacklogTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD0622C82AD9DBD5DC906479 /* BacklogTests.swift */; };
 		180444BD20493AE4822BD372 /* GhosttyTickSchedulerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0D751E30DFF2EFA6F705A374 /* GhosttyTickSchedulerTests.swift */; };
@@ -160,6 +161,7 @@
 /* Begin PBXFileReference section */
 		0149644D9C66D1E2D27B0850 /* ShortcutStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShortcutStore.swift; sourceTree = "<group>"; };
 		01DD41E0F48A7A20C41F3AE6 /* AccessibilityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccessibilityTests.swift; sourceTree = "<group>"; };
+		03F0068295381D6846A7D850 /* BacklogMatrix.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BacklogMatrix.swift; sourceTree = "<group>"; };
 		050E267AE14712D4D6633B4F /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
 		05F2CA2243872C8111048EF2 /* AgentBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentBridge.swift; sourceTree = "<group>"; };
 		0759D0452D589BAA2384D9D3 /* ControlBridgeIntegrationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ControlBridgeIntegrationTests.swift; sourceTree = "<group>"; };
@@ -428,6 +430,7 @@
 			children = (
 				0C5FD3EEA1ECD40F78394862 /* AgentLaunchChooser.swift */,
 				FF784ECC0ED4E2A988731FE1 /* AssistantSettings.swift */,
+				03F0068295381D6846A7D850 /* BacklogMatrix.swift */,
 				E52759EBFF5D6675E59D2905 /* BacklogPanel.swift */,
 				7FE282238A54225AE705D45B /* BacklogReviewView.swift */,
 				60AF8E8F409F216A6D979ECC /* BotAPIConfigDialog.swift */,
@@ -815,6 +818,7 @@
 				8035FD46989977D6B701231B /* AssistantSettings.swift in Sources */,
 				8142B16930A9C320109F8C5F /* AssistantWorkspace.swift in Sources */,
 				22CA46EF3066794A1DF62DCA /* Backlog.swift in Sources */,
+				16F5A5C4F370984227BB8247 /* BacklogMatrix.swift in Sources */,
 				038E3DB5672FE42794AF255E /* BacklogPanel.swift in Sources */,
 				C488D2911D43A06651C21AA2 /* BacklogReviewView.swift in Sources */,
 				6974D005739F1B04A89B68DF /* BotAPIConfig.swift in Sources */,
