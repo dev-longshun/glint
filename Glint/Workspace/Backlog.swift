@@ -581,6 +581,7 @@ final class BacklogStore: ObservableObject {
         var restored: [Int] = []
         for item in loaded where item.problem == nil && item.quadrant == nil {
             guard let known = knownPlacement[item.id], let quadrant = known.quadrant else { continue }
+            NSLog("%@", "📖 [BacklogStore.restore] 文件丢了象限，补回 id=\(item.id) status=\(item.status.rawValue) → \(quadrant.rawValue)")
             let ok = (try? writeInPlace(item.url) { text in
                 let text = try BacklogDocument.setField(text, "quadrant", quadrant.rawValue)
                 return try BacklogDocument.setField(text, "rank", known.rank.map(String.init) ?? "")
@@ -627,6 +628,7 @@ final class BacklogStore: ObservableObject {
     func place(_ id: String, in quadrant: BacklogQuadrant?, before beforeID: String?) -> Bool {
         guard let moving = item(id: id), moving.problem == nil else { return false }
         let changes = BacklogBoard.placements(moving: id, to: quadrant, before: beforeID, in: items)
+        NSLog("%@", "📖 [BacklogStore.place] id=\(id) status=\(moving.status.rawValue) 原象限=\(moving.quadrant?.rawValue ?? "nil") → \(quadrant?.rawValue ?? "收件箱") before=\(beforeID ?? "末尾") 写入=\(changes.map { "\($0.id):\($0.quadrant?.rawValue ?? "nil")" })")
         var ok = true
         for change in changes {
             guard let target = item(id: change.id) else { continue }
@@ -652,6 +654,7 @@ final class BacklogStore: ObservableObject {
     @discardableResult
     func setStatus(_ item: BacklogItem, _ status: BacklogStatus) -> Bool {
         if status.isClosed { return close(item, as: status) }
+        NSLog("%@", "📖 [BacklogStore.setStatus] id=\(item.id) \(item.status.rawValue) → \(status.rawValue) 文件里的象限=\(self.item(id: item.id)?.quadrant?.rawValue ?? "nil") 已知象限=\(knownPlacement[item.id]?.quadrant?.rawValue ?? "nil")")
         return rewrite(item) { text in
             var text = try BacklogDocument.setField(text, "status", status.rawValue)
             if status != .doing, item.status == .doing {

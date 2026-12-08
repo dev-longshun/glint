@@ -23,14 +23,62 @@ enum BacklogLane: Hashable {
 }
 
 /// The lane under a drag and where in it the card would land.
+///
+/// The drop callbacks alone can't be trusted to clear this: macOS keeps
+/// sending hover updates while a drag sits still, and SwiftUI can deliver
+/// one after `performDrop` (or after the drag was cancelled), when no
+/// `dropExited` will follow — the lane then kept its tint and insertion
+/// line for good. So a hover only counts while the mouse button is down,
+/// and while a lane is marked a watcher clears it once the button is up.
 @MainActor
 final class BacklogDragState: ObservableObject {
-    @Published var lane: BacklogLane?
-    @Published var insertIndex: Int?
+    @Published private(set) var lane: BacklogLane?
+    @Published private(set) var insertIndex: Int?
+    private var watcher: Timer?
+
+    static var buttonDown: Bool { NSEvent.pressedMouseButtons & 1 != 0 }
+
+    func hover(_ lane: BacklogLane, at index: Int) {
+        guard Self.buttonDown else {
+            NSLog("%@", "📖 [BacklogDrag.hover] 松手后的悬停更新，丢弃 - lane=\(lane.key) index=\(index) 当前=\(self.lane?.key ?? "nil")")
+            end()
+            return
+        }
+        if self.lane != lane {
+            NSLog("%@", "📖 [BacklogDrag.hover] 进入 lane=\(lane.key) index=\(index)")
+            self.lane = lane
+        }
+        if insertIndex != index { insertIndex = index }
+        watch()
+    }
+
+    /// Clears only if `lane` is still the one marked (a lane being left
+    /// mustn't clear the next one already entered).
+    func exit(_ lane: BacklogLane) {
+        guard self.lane == lane else { return }
+        NSLog("%@", "📖 [BacklogDrag.exit] lane=\(lane.key)")
+        end()
+    }
 
     func end() {
-        lane = nil
-        insertIndex = nil
+        watcher?.invalidate()
+        watcher = nil
+        if lane != nil { lane = nil }
+        if insertIndex != nil { insertIndex = nil }
+    }
+
+    private func watch() {
+        guard watcher == nil else { return }
+        let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, !Self.buttonDown else { return }
+                NSLog("%@", "📖 [BacklogDrag.watch] 已松手、回调没来，巡检清理 - lane=\(self.lane?.key ?? "nil")")
+                self.end()
+            }
+        }
+        // .common so it also runs during the drag's event-tracking loop.
+        RunLoop.main.add(timer, forMode: .common)
+        watcher = timer
     }
 }
 
@@ -202,36 +250,31 @@ private struct LaneDropDelegate: DropDelegate {
     }
 
     func dropEntered(info: DropInfo) {
-        hover(info)
+        NSLog("%@", "📖 [LaneDrop.entered] lane=\(lane.key) y=\(info.location.y) 按键=\(BacklogDragState.buttonDown)")
+        drag.hover(lane, at: index(at: info.location.y))
     }
 
     func dropUpdated(info: DropInfo) -> DropProposal? {
-        hover(info)
+        drag.hover(lane, at: index(at: info.location.y))
         return DropProposal(operation: .move)
     }
 
-    private func hover(_ info: DropInfo) {
-        let i = index(at: info.location.y)
-        if drag.lane != lane { drag.lane = lane }
-        if drag.insertIndex != i { drag.insertIndex = i }
-    }
-
     func dropExited(info: DropInfo) {
-        if drag.lane == lane {
-            drag.lane = nil
-            drag.insertIndex = nil
-        }
+        drag.exit(lane)
     }
 
     func performDrop(info: DropInfo) -> Bool {
         let i = index(at: info.location.y)
         let before = i < ids.count ? ids[i] : nil
+        NSLog("%@", "📖 [LaneDrop.perform] lane=\(lane.key) y=\(info.location.y) index=\(i) before=\(before ?? "末尾") 标记中=\(drag.lane?.key ?? "nil")")
         drag.end()
         guard let provider = info.itemProviders(for: [.plainText]).first else { return false }
         let perform = self.perform
+        let laneKey = lane.key
         _ = provider.loadObject(ofClass: NSString.self) { object, _ in
             guard let id = object as? NSString else { return }
             let card = id as String
+            NSLog("%@", "📖 [LaneDrop.perform] 取到卡片 id=\(card) → lane=\(laneKey)")
             DispatchQueue.main.async { perform(card, before) }
         }
         return true
