@@ -115,6 +115,8 @@ interface State {
   inputBarFor: string | null;
   settingsOpen: boolean;
   composeOpen: boolean;
+  /** Repository root shown in the review overlay. */
+  reviewRoot: string | null;
   hookStatus: HookStatus[];
 
   init(env: Environment): Promise<void>;
@@ -148,6 +150,7 @@ interface State {
   setInputBar(tabId: string | null): void;
   setSettingsOpen(open: boolean): void;
   setComposeOpen(open: boolean): void;
+  setReview(root: string | null): void;
 }
 
 export const uid = () =>
@@ -226,8 +229,8 @@ function without<T>(rec: Record<string, T>, ids: string[]): Record<string, T> {
   return out;
 }
 
-/** Directory a new tab / split opens in: where the focused shell is. */
-function currentCwd(s: Pick<State, "panes">, ws: Workspace): string {
+/** Where the focused shell of a workspace is; new tabs / splits open here, Git status is read here. */
+export function currentCwd(s: Pick<State, "panes">, ws: Workspace): string {
   return s.panes[activeTab(ws).activePaneId]?.cwd ?? ws.cwd;
 }
 
@@ -293,6 +296,7 @@ export const useStore = create<State>((set, get) => ({
   inputBarFor: null,
   settingsOpen: false,
   composeOpen: false,
+  reviewRoot: null,
   hookStatus: [],
 
   async refreshHooks(autoInstall = false) {
@@ -635,6 +639,7 @@ export const useStore = create<State>((set, get) => ({
   setInputBar: (tabId) => set({ inputBarFor: tabId }),
   setSettingsOpen: (open) => set({ settingsOpen: open }),
   setComposeOpen: (open) => set({ composeOpen: open }),
+  setReview: (root) => set({ reviewRoot: root }),
 }));
 
 async function requestAttention() {

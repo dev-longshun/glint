@@ -4,6 +4,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { useStore, visiblePaneId, workspacePanes, type AgentEvent } from "./store";
 import { prepareForExit, startAgentWatch } from "./agentWatch";
+import { nudgeGitForPane, startGitWatch } from "./gitWatch";
 import { allSessions, peekSession, pruneSessions } from "./terminal/session";
 import { applyChrome, themeById } from "./lib/themes";
 import { handleAppShortcut } from "./shortcuts";
@@ -12,11 +13,18 @@ import { Main } from "./components/Main";
 import { ComposeTodo, RightPanel } from "./components/RightPanel";
 import { SettingsDialog } from "./components/Settings";
 import { ContextMenu } from "./components/ContextMenu";
+import { ReviewOverlay } from "./components/Review";
 
 function useGlobalWiring() {
   useEffect(() => {
     const unlisten: Promise<() => void>[] = [];
-    unlisten.push(listen<AgentEvent>("agent-event", (e) => useStore.getState().handleAgentEvent(e.payload)));
+    unlisten.push(
+      listen<AgentEvent>("agent-event", (e) => {
+        useStore.getState().handleAgentEvent(e.payload);
+        // The agent may have just edited files.
+        nudgeGitForPane(e.payload.pane);
+      }),
+    );
     unlisten.push(
       listen<{ id: string; code: number | null }>("pty-exit", (e) => {
         peekSession(e.payload.id)?.markExited();
@@ -27,6 +35,7 @@ function useGlobalWiring() {
     // Save which agents run where before closing; the window closes once this resolves.
     unlisten.push(getCurrentWindow().onCloseRequested(() => prepareForExit()));
     const stopWatch = startAgentWatch();
+    const stopGit = startGitWatch();
     // Files dropped anywhere on the window → their paths into the terminal.
     unlisten.push(
       getCurrentWebview().onDragDropEvent((e) => {
@@ -50,6 +59,7 @@ function useGlobalWiring() {
     return () => {
       unlisten.forEach((p) => void p.then((f) => f()));
       stopWatch();
+      stopGit();
       window.removeEventListener("keydown", onKey);
       document.fonts.removeEventListener("loadingdone", onFonts);
     };
@@ -80,12 +90,14 @@ export function App() {
   const settingsOpen = useStore((s) => s.settingsOpen);
   const composeOpen = useStore((s) => s.composeOpen);
   const toast = useStore((s) => s.toast);
+  const reviewRoot = useStore((s) => s.reviewRoot);
   if (!ready) return <div className="app loading" />;
   return (
     <div className="app">
       <Sidebar />
       <Main />
       {panelOpen && <RightPanel />}
+      {reviewRoot && <ReviewOverlay key={reviewRoot} root={reviewRoot} />}
       {settingsOpen && <SettingsDialog />}
       {composeOpen && <ComposeTodo />}
       {toast && <div className="toast">{toast.text}</div>}

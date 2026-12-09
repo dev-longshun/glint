@@ -4,6 +4,8 @@ import { getSession, peekSession } from "../terminal/session";
 import type { NodePath, PaneNode } from "../lib/paneTree";
 import { openMenu } from "./ContextMenu";
 import { StatusDot, topStatus } from "./StatusDot";
+import { toggleReview, useWorkspaceGit } from "../gitWatch";
+import { branchLabel, changeCount, gitTooltip } from "../lib/gitInfo";
 
 const AGENTS: { label: string; startup?: string }[] = [
   { label: "终端" },
@@ -20,6 +22,8 @@ function TabBar({ ws }: { ws: Workspace }) {
   const s = useStore.getState;
   const togglePanel = (tab: "backlog" | "folders") =>
     s().setSettings({ rightPanelOpen: !(panelOpen && panelTab === tab), rightPanelTab: tab });
+  const git = useWorkspaceGit(ws.id);
+  const reviewOpen = useStore((s) => s.reviewRoot !== null);
   const label = (tab: Tab, index: number) => panes[tab.activePaneId]?.title?.trim() || `终端 ${index + 1}`;
 
   return (
@@ -85,6 +89,18 @@ function TabBar({ ws }: { ws: Workspace }) {
         </button>
       </div>
       <div className="tabbar-tools">
+        {git && (
+          <button
+            className={"tool-btn git-chip" + (reviewOpen ? " active" : "")}
+            onClick={() => void toggleReview()}
+            title={`${gitTooltip(git)}\n\n点击审阅改动  Ctrl+Shift+G`}
+          >
+            <span className="git-branch">⎇ {branchLabel(git)}</span>
+            {changeCount(git) > 0 && <span className="git-dirty">±{changeCount(git)}</span>}
+            {git.ahead > 0 && <span className="git-sync">↑{git.ahead}</span>}
+            {git.behind > 0 && <span className="git-sync">↓{git.behind}</span>}
+          </button>
+        )}
         <button className="tool-btn" onClick={() => s().splitPane("row")} title="左右分屏  Ctrl+Shift+D（上下分屏 Ctrl+Shift+E）">
           分屏
         </button>

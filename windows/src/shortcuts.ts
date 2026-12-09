@@ -4,6 +4,7 @@
 // Matched on `code` (physical key) so they work with a Chinese IME on.
 import { useStore, visiblePaneId } from "./store";
 import { openNewWorkspace } from "./actions";
+import { toggleReview } from "./gitWatch";
 
 export const shortcutList: [string, string][] = [
   ["Ctrl+Shift+N", "新建工作区"],
@@ -16,6 +17,7 @@ export const shortcutList: [string, string][] = [
   ["F2", "重命名工作区"],
   ["Ctrl+Shift+B", "待办面板"],
   ["Ctrl+Shift+O", "文件夹面板"],
+  ["Ctrl+Shift+G", "审阅改动（Git diff）"],
   ["Ctrl+Shift+I", "输入条（输入法出问题时用）"],
   ["Ctrl+V / 右键", "粘贴（截图、文件、文字）"],
   ["Ctrl+C（有选中时）/ Ctrl+Shift+C / 右键", "复制"],
@@ -55,6 +57,9 @@ export function handleAppShortcut(ev: KeyboardEvent): boolean {
         return true;
       case "KeyO":
         togglePanel("folders");
+        return true;
+      case "KeyG":
+        void toggleReview();
         return true;
       case "KeyI": {
         const pane = visiblePaneId(s);

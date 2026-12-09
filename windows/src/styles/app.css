@@ -983,3 +983,277 @@ kbd {
 ::-webkit-scrollbar-track {
   background: transparent;
 }
+
+/* Git: sidebar card + tab bar chip */
+.ws-git {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  max-width: 55%;
+  font-family: var(--mono-font);
+  font-size: 11px;
+  color: var(--text-3);
+}
+.ws-branch {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ws-dirty,
+.git-dirty {
+  flex: none;
+  color: var(--ansi-yellow);
+}
+.git-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 260px;
+  font-family: var(--mono-font);
+}
+.git-branch {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.git-sync {
+  flex: none;
+  color: var(--ansi-cyan);
+}
+
+/* Review overlay */
+.review {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-window);
+  outline: none;
+}
+.rv-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 38px;
+  padding: 0 10px 0 14px;
+  border-bottom: 1px solid var(--divider);
+  flex: none;
+}
+.rv-repo {
+  font-weight: 600;
+}
+.rv-branch,
+.rv-total {
+  font-family: var(--mono-font);
+  font-size: 12px;
+  color: var(--text-2);
+}
+.rv-add {
+  color: var(--ansi-green);
+}
+.rv-del {
+  color: var(--ansi-red);
+}
+.rv-main {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+}
+.rv-files {
+  width: 300px;
+  flex: none;
+  overflow-y: auto;
+  padding: 6px;
+  border-right: 1px solid var(--divider);
+  background: var(--bg-sidebar);
+}
+.rv-file {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+}
+.rv-file:hover {
+  background: var(--hover);
+}
+.rv-file.selected {
+  background: var(--accent-soft);
+}
+.rv-kind {
+  flex: none;
+  width: 14px;
+  text-align: center;
+  font-family: var(--mono-font);
+  font-size: 11px;
+  font-weight: 700;
+}
+.k-added,
+.k-untracked {
+  color: var(--ansi-green);
+}
+.k-modified,
+.k-typechange {
+  color: var(--ansi-yellow);
+}
+.k-deleted,
+.k-unmerged {
+  color: var(--ansi-red);
+}
+.rv-fname {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rv-fdir {
+  margin-left: 6px;
+  color: var(--text-3);
+}
+.rv-count {
+  flex: none;
+  display: inline-flex;
+  gap: 5px;
+  font-family: var(--mono-font);
+  font-size: 11px;
+}
+.rv-diff {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  position: relative;
+  background: var(--bg-pane);
+}
+.rv-diff-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  background: var(--bg-window);
+  border-bottom: 1px solid var(--divider);
+  font-family: var(--mono-font);
+  font-size: 12px;
+}
+.rv-diff-path {
+  user-select: text;
+}
+.rv-error {
+  padding: 8px 12px;
+  color: var(--ansi-red);
+  font-size: 12px;
+}
+.rv-code {
+  min-width: max-content;
+  padding-bottom: 40px;
+  font-family: var(--mono-font);
+  font-size: 12.5px;
+  line-height: 1.55;
+  user-select: text;
+}
+.rv-line {
+  display: flex;
+  white-space: pre;
+}
+.rv-line.add {
+  background: color-mix(in srgb, var(--ansi-green) 13%, transparent);
+}
+.rv-line.del {
+  background: color-mix(in srgb, var(--ansi-red) 13%, transparent);
+}
+.rv-no {
+  flex: none;
+  width: 52px;
+  padding-right: 8px;
+  text-align: right;
+  color: var(--text-3);
+  opacity: 0.7;
+  user-select: none;
+}
+.rv-sign {
+  flex: none;
+  width: 18px;
+  text-align: center;
+  user-select: none;
+}
+.rv-line.add .rv-sign {
+  color: var(--ansi-green);
+}
+.rv-line.del .rv-sign {
+  color: var(--ansi-red);
+}
+.rv-text {
+  padding-right: 24px;
+}
+.rv-gap {
+  padding: 3px 0 3px 122px;
+  color: var(--text-3);
+  background: var(--hover);
+  font-size: 11.5px;
+  cursor: pointer;
+  user-select: none;
+}
+.rv-gap:hover {
+  color: var(--accent);
+}
+
+/* Syntax colours from the terminal theme's ANSI palette */
+.rv-text .hljs-keyword,
+.rv-text .hljs-selector-tag,
+.rv-text .hljs-built_in,
+.rv-text .hljs-doctag {
+  color: var(--ansi-magenta);
+}
+.rv-text .hljs-string,
+.rv-text .hljs-regexp,
+.rv-text .hljs-addition,
+.rv-text .hljs-selector-attr {
+  color: var(--ansi-green);
+}
+.rv-text .hljs-number,
+.rv-text .hljs-literal,
+.rv-text .hljs-symbol,
+.rv-text .hljs-bullet {
+  color: var(--ansi-yellow);
+}
+.rv-text .hljs-title,
+.rv-text .hljs-title.function_,
+.rv-text .hljs-section {
+  color: var(--ansi-blue);
+}
+.rv-text .hljs-title.class_,
+.rv-text .hljs-type,
+.rv-text .hljs-selector-class,
+.rv-text .hljs-name {
+  color: var(--ansi-yellow);
+}
+.rv-text .hljs-attr,
+.rv-text .hljs-attribute,
+.rv-text .hljs-property,
+.rv-text .hljs-selector-id {
+  color: var(--ansi-cyan);
+}
+.rv-text .hljs-variable,
+.rv-text .hljs-template-variable,
+.rv-text .hljs-deletion,
+.rv-text .hljs-tag {
+  color: var(--ansi-red);
+}
+.rv-text .hljs-comment,
+.rv-text .hljs-quote,
+.rv-text .hljs-meta {
+  color: var(--text-3);
+  font-style: italic;
+}
+.rv-text .hljs-emphasis {
+  font-style: italic;
+}
+.rv-text .hljs-strong {
+  font-weight: 700;
+}

@@ -7,6 +7,8 @@ import { openNewWorkspace } from "../actions";
 import { openMenu } from "./ContextMenu";
 import { elapsed, StatusDot, topStatus } from "./StatusDot";
 import { useUpdater } from "../updater";
+import { useWorkspaceGit } from "../gitWatch";
+import { branchLabel, changeCount, gitTooltip } from "../lib/gitInfo";
 
 function useNow(active: boolean) {
   const [now, setNow] = useState(Date.now());
@@ -32,6 +34,8 @@ function WorkspaceCard({ ws, index }: { ws: Workspace; index: number }) {
   const now = useNow(busySince !== null);
   const isFav = favorites.some((f) => samePath(f.path, ws.cwd));
   const inputRef = useRef<HTMLInputElement>(null);
+  const git = useWorkspaceGit(ws.id);
+  const dirty = git ? changeCount(git) : 0;
 
   useEffect(() => {
     if (renaming) {
@@ -94,6 +98,12 @@ function WorkspaceCard({ ws, index }: { ws: Workspace; index: number }) {
         ) : (
           <span className="ws-path" title={ws.cwd}>
             {abbreviate(ws.cwd, home)}
+          </span>
+        )}
+        {git && (
+          <span className="ws-git" title={gitTooltip(git)}>
+            <span className="ws-branch">⎇ {branchLabel(git)}</span>
+            {dirty > 0 && <span className="ws-dirty">±{dirty}</span>}
           </span>
         )}
         {ws.tabs.length > 1 && <span className="ws-tabs">{ws.tabs.length} 个终端</span>}

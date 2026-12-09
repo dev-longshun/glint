@@ -1,6 +1,7 @@
 pub mod agent;
 pub mod clipboard;
 pub mod fsx;
+pub mod git;
 pub mod hook_report;
 pub mod hooks_install;
 pub mod paths;
@@ -85,6 +86,27 @@ async fn agent_scan(state: State<'_, AppState>) -> Result<AgentScan, String> {
     })
     .await
     .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn git_status(cwd: String) -> Result<Option<git::GitStatus>, String> {
+    tauri::async_runtime::spawn_blocking(move || git::status(&cwd))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn git_changes(root: String) -> Result<Vec<git::FileChange>, String> {
+    tauri::async_runtime::spawn_blocking(move || git::changes(&root))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn git_file_diff(root: String, path: String, untracked: bool) -> Result<git::FileDiff, String> {
+    tauri::async_runtime::spawn_blocking(move || git::file_diff(&root, &path, untracked))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -202,6 +224,9 @@ pub fn run() {
             pty_resize,
             pty_kill,
             agent_scan,
+            git_status,
+            git_changes,
+            git_file_diff,
             clipboard_read_for_paste,
             clipboard_write_text,
             hooks_status,

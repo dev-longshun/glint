@@ -28,6 +28,38 @@ export interface AgentScan {
   agents: { pane: string; kind: "claude" | "codex"; args: string[] }[];
 }
 
+export interface GitStatus {
+  /** Repository root (work tree top level). */
+  root: string;
+  /** Null when HEAD is detached. */
+  branch: string | null;
+  /** Short commit hash, for a detached HEAD. */
+  head: string | null;
+  upstream: string | null;
+  ahead: number;
+  behind: number;
+  changed: number;
+  untracked: number;
+  conflicts: number;
+}
+
+export type ChangeKind = "added" | "modified" | "deleted" | "untracked" | "typechange" | "unmerged";
+
+export interface FileChange {
+  /** Relative to the repository root, `/`-separated. */
+  path: string;
+  kind: ChangeKind;
+  additions: number;
+  deletions: number;
+  binary: boolean;
+}
+
+export interface FileDiff {
+  text: string;
+  binary: boolean;
+  tooLarge: boolean;
+}
+
 export interface FileStamp {
   name: string;
   mtimeMs: number;
@@ -49,6 +81,11 @@ export const ipc = {
   ptyResize: (id: string, cols: number, rows: number) => invoke<void>("pty_resize", { id, cols, rows }),
   ptyKill: (id: string) => invoke<void>("pty_kill", { id }),
   agentScan: () => invoke<AgentScan>("agent_scan"),
+
+  gitStatus: (cwd: string) => invoke<GitStatus | null>("git_status", { cwd }),
+  gitChanges: (root: string) => invoke<FileChange[]>("git_changes", { root }),
+  gitFileDiff: (root: string, path: string, untracked: boolean) =>
+    invoke<FileDiff>("git_file_diff", { root, path, untracked }),
 
   clipboardReadForPaste: () => invoke<ClipboardPaste>("clipboard_read_for_paste"),
   clipboardWriteText: (text: string) => invoke<void>("clipboard_write_text", { text }),
