@@ -29,6 +29,10 @@ struct Color {
 }
 enum PaneAgentKind: String { case claude, codex, opencode, devin, omp, grok }
 struct WorkspacePaneKey { let workspace: UUID; let pane: PaneID }
+/// Stand in for the bot lookup behind Workspace.isTelegramAssistant; never matches.
+enum BotRegistry { static func botName(fromStartupCommand command: String?) -> String? { nil } }
+/// Stand in for the Assistant constants Workspace reads.
+enum AssistantWorkspace { static let telegramBotName = "assistant" }
 `;
 const models = stubs + source.slice(modelStart, factoryStart)
   + source.slice(factoryStart, factoryEnd) + '\n}\n'
