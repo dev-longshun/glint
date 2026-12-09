@@ -97,7 +97,9 @@ function WorkspaceCard({ ws, index }: { ws: Workspace; index: number }) {
           </span>
         ) : (
           <span className="ws-path" title={ws.cwd}>
-            {abbreviate(ws.cwd, home)}
+            {/* LRM on both ends: the rtl box (to cut long paths from the left)
+                would otherwise flip edge symbols, ~/proj → proj/~ */}
+            {`‎${abbreviate(ws.cwd, home)}‎`}
           </span>
         )}
         {git && (
