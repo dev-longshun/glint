@@ -219,6 +219,9 @@ struct GlintApp: App {
                 Button("Favorite Folders") { SidePanel.toggleFoldersWithFocus() }
                     .keyboardShortcut(shortcuts.chord(for: .favoriteFolders))
                 Button("Daily Recap") { SidePanel.toggle(.recap) }
+                // Fork: the project map, in its own window.
+                Button("Project Map") { MapWindowController.shared.toggle(store: workspaceStore) }
+                    .keyboardShortcut(shortcuts.chord(for: .projectMap))
                 Button("Command Palette") {
                     workspaceStore.commandPaletteOpen.toggle()
                 }

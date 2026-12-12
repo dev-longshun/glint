@@ -553,6 +553,10 @@ struct ToolbarHeader: View {
                                   active: todosShown) {
                     SidePanel.toggle(.backlog)
                 }
+                // Fork: the project map opens in its own window.
+                ToolbarIconButton(symbol: "map", help: "Project Map") {
+                    MapWindowController.shared.toggle(store: store)
+                }
                 ToolbarIconButton(symbol: "command", help: "Command Palette (⌘⇧P)") {
                     store.commandPaletteOpen = true
                 }

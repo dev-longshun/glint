@@ -12,6 +12,13 @@ Usage / 用法:
   glint [--debug | --socket PATH] pane key PANE KEY [KEY ...]
   glint [--debug | --socket PATH] pane focus PANE
   glint [--debug | --socket PATH] workspace new --cwd DIR [--name NAME]
+  glint [--debug | --socket PATH] map [--cwd DIR | --project NAME] [--area NAME] [--feature NAME]
+  glint [--debug | --socket PATH] todo show N
+  glint [--debug | --socket PATH] todo add --title TITLE [--name SHORT] [--cwd DIR] [--node AREA/FEATURE]
+        [--new-feature NOTE [--needs A、B]] [--after N | --before N] [--said TEXT] [--note TEXT] [--inbox] --file FILE
+  glint [--debug | --socket PATH] todo prompt N --file FILE
+  glint [--debug | --socket PATH] todo report N --file FILE
+  glint todo help
   glint install [--directory DIR]
   glint uninstall [--directory DIR]
   glint --help
@@ -34,11 +41,61 @@ Reads and input keep local focus; only explicit focus switches workspace.
 读取和输入不切换本地工作区，只有显式 focus 才切换。
 workspace new always opens a new workspace at DIR and switches to it.
 workspace new 总是在 DIR 新建一个工作区并切换过去。
+map prints a project's map (~/.glint/projects) as text: features, what is built, open to-dos.
+map 把项目地图打印成文字：有哪些功能、做到什么程度、还有哪些待办。
+todo add/prompt/report write to-do files in ~/.glint/backlog; --file - reads stdin. See `glint todo help`.
+todo add/prompt/report 改写待办文件；--file - 从标准输入读。干活的 Agent 先看 glint todo help。
 Install creates ~/.local/bin/glint; add ~/.local/bin to PATH if needed.
 安装创建 ~/.local/bin/glint 链接；必要时将 ~/.local/bin 加入 PATH。
 Reinstall is refused; uninstall removes only this CLI's link.
 已安装时拒绝重复安装；uninstall 只移除此 CLI 的命令链接。
 Exit / 退出码: 0 success / 成功; 1 unavailable or rejected / 不可用或拒绝; 2 usage / 参数错误。
+"""
+
+private let todoGuide = """
+Glint 项目地图 · 干活的 Agent 怎么配合
+
+用户在 Glint 的「地图」窗口里看每个项目：有哪些功能、每个功能分几个阶段、做到哪了。
+一个阶段就是一条待办。地图每 2 秒读一次文件，你改了，用户马上看得到。
+你的提示词末尾如果有「【地图】这条待办是 #N」，就照下面做。
+
+开工时
+  glint map --feature "功能名"    这个功能的现状、代码在哪、依赖谁，以及前面各阶段的小结
+  glint map                      整个项目的功能清单和还没做的待办
+  glint todo show N              某条待办的全文
+
+做的过程中，发现要多做一个阶段，或者手上这个阶段太大要拆开
+  glint todo add --title "标题" --node "板块/功能" --after N --file 提示词.md
+    --after N                   接在 #N 后面做（通常是你手上这条，或这个功能的最后一个阶段）
+    --before N                  插到 #N 前面（#N 自动改成接着新的这条）
+    --new-feature "一句话说明"   --node 里的功能还不存在时，连功能一起新建
+    --needs "功能A、功能B"       新功能依赖哪些已有功能（和 --new-feature 一起用）
+    --name "短名"               文件名和工作区名用它，四到八个字，不带标点
+    --said "用户原话"            有的话带上
+  新加的都是「待审核」，用户在 Glint 里通过后才能开工。
+  只加确实要单独交接的事，不要把你自己的小步骤拆成待办。
+  不要自己去改 ~/.glint/backlog/ 里的文件头：node 写错一个字，待办就会掉进「未归类」。
+
+本阶段做完，交接前按顺序做三件事
+  1. 写阶段小结。用户靠它验收，下一阶段的 Agent 靠它了解现状：
+       glint todo report N --file 小结.md
+     写四样：做成了什么（用户能看到的变化）、代码在哪（关键文件）、
+     没做完或有意留到后面的、怎么验证的。十行以内，写事实，不写过程。
+  2. 把下一阶段的提示词按实际情况重写。原来那份是开工前猜着写的，
+     现在你知道真实的代码结构、踩过的坑、改过的方案：
+       glint map --feature "功能名"                  找到下一阶段的编号
+       glint todo prompt 下一阶段编号 --file 新提示词.md
+     写：这一阶段要做什么、为什么、前面已经做成了什么（文件路径）、要注意的坑。
+     用用户的口吻，不规定怎么实现。
+  3. 告诉用户：#N 已标为待验收，请在 Glint 里验收后点「完成」；下一阶段 #M 的提示词已更新。
+
+规矩
+  - 你不能把待办标成完成，也不改别的待办的状态：验收是用户的事。
+  - 项目里另有任务档案（docs/tasks/*.md）的，详细过程照常记在档案里。
+    阶段的状态和交接提示词以待办为准，提示词里写上档案路径即可，不要两边各写一套。
+  - --file - 表示从标准输入读。临时文件写在系统临时目录，不要留在项目里。
+  - 命令报 External control / 外部控制时，告诉用户去 Glint 设置 → 终端 → 外部控制里打开，
+    不要绕过去直接改文件。
 """
 
 private struct CLIError: Error {
@@ -77,8 +134,103 @@ private func parseSocketOptions(_ args: inout ArraySlice<String>) throws -> Stri
     return socketPath
 }
 
+private func absolutePath(_ value: String) -> String {
+    let expanded = (value as NSString).expandingTildeInPath
+    return expanded.hasPrefix("/") ? expanded
+        : URL(fileURLWithPath: expanded, relativeTo: URL(fileURLWithPath: FileManager.default.currentDirectoryPath)).path
+}
+
+/// `--name value` pairs → request keys. `--file` is read here (`-` = stdin)
+/// and sent as `text`; `numeric` options must be to-do numbers.
+private func mapOptions(_ args: inout ArraySlice<String>, keys: [String: String],
+                        numeric: Set<String> = [], into request: inout [String: Any]) throws {
+    var seen = Set<String>()
+    while let option = args.first {
+        args.removeFirst()
+        guard seen.insert(option).inserted else { throw CLIError("Repeated option / 重复选项: \(option)", code: 2) }
+        guard let value = args.first, !value.isEmpty else {
+            throw CLIError("\(option) requires a value / 需要参数值", code: 2)
+        }
+        args.removeFirst()
+        if option == "--file", keys["--file"] != nil {
+            let data: Data
+            if value == "-" {
+                data = FileHandle.standardInput.readDataToEndOfFile()
+            } else {
+                guard let read = FileManager.default.contents(atPath: absolutePath(value)) else {
+                    throw CLIError("Cannot read file / 读不到文件: \(value)", code: 2)
+                }
+                data = read
+            }
+            request["text"] = String(decoding: data, as: UTF8.self)
+            continue
+        }
+        guard let key = keys[option] else { throw CLIError("Unknown option / 未知选项: \(option)", code: 2) }
+        if numeric.contains(option) {
+            guard let number = Int(value.hasPrefix("#") ? String(value.dropFirst()) : value), number > 0 else {
+                throw CLIError("\(option) requires a to-do number / 需要待办编号", code: 2)
+            }
+            request[key] = number
+        } else {
+            request[key] = key == "cwd" ? absolutePath(value) : value
+        }
+    }
+}
+
+private func todoNumber(_ args: inout ArraySlice<String>) throws -> Int {
+    guard let first = args.first, let number = Int(first.hasPrefix("#") ? String(first.dropFirst()) : first),
+          number > 0 else {
+        throw CLIError("Expected a to-do number / 请给出待办编号", code: 2)
+    }
+    args.removeFirst()
+    return number
+}
+
 private func parse(_ arguments: [String], socketPath: String) throws -> Invocation {
     var args = arguments[...]
+    if args.first == "map" {
+        args.removeFirst()
+        var request: [String: Any] = ["cmd": "map-show", "cwd": FileManager.default.currentDirectoryPath]
+        try mapOptions(&args, keys: ["--cwd": "cwd", "--project": "project", "--area": "area",
+                                     "--feature": "feature"], into: &request)
+        return Invocation(socketPath: socketPath, request: request, plainText: true)
+    }
+    if args.first == "todo" {
+        args.removeFirst()
+        guard let action = args.first else {
+            throw CLIError("Expected todo show|add|prompt|report|help / 请输入 todo 子命令", code: 2)
+        }
+        args.removeFirst()
+        var request: [String: Any] = [:]
+        switch action {
+        case "show":
+            request = ["cmd": "todo-show", "number": try todoNumber(&args)]
+            guard args.isEmpty else { throw CLIError("todo show accepts only a number / 只接受编号", code: 2) }
+        case "add":
+            request = ["cmd": "todo-add", "cwd": FileManager.default.currentDirectoryPath]
+            // The one flag without a value: also put it in the panel's inbox.
+            if let i = args.firstIndex(of: "--inbox") {
+                args.remove(at: i)
+                request["inbox"] = true
+            }
+            try mapOptions(&args, keys: ["--title": "title", "--cwd": "cwd", "--node": "node",
+                                         "--new-feature": "newFeature", "--needs": "needs",
+                                         "--name": "name", "--after": "after",
+                                         "--before": "before", "--said": "said", "--note": "note",
+                                         "--file": "text"],
+                           numeric: ["--after", "--before"], into: &request)
+            guard request["title"] != nil else { throw CLIError("--title is required / 必须指定 --title", code: 2) }
+        case "prompt", "report":
+            request = ["cmd": "todo-\(action)", "number": try todoNumber(&args)]
+            try mapOptions(&args, keys: ["--file": "text"], into: &request)
+        default:
+            throw CLIError("Unknown todo command / 未知 todo 命令: \(action)", code: 2)
+        }
+        if action != "show", request["text"] == nil {
+            throw CLIError("--file is required (use --file - for stdin) / 必须指定 --file（--file - 从标准输入读）", code: 2)
+        }
+        return Invocation(socketPath: socketPath, request: request, plainText: true)
+    }
     if Array(args) == ["panes", "list"] {
         return Invocation(socketPath: socketPath, request: ["cmd": "list"])
     }
@@ -222,7 +374,8 @@ private func transact(_ invocation: Invocation) throws -> [String: Any] {
         }
     }
     var request = invocation.request
-    if ["send-text", "send-key", "read-text", "workspace-new"].contains(request["cmd"] as? String ?? "") {
+    if ["send-text", "send-key", "read-text", "workspace-new", "map-show", "todo-show", "todo-add",
+        "todo-prompt", "todo-report"].contains(request["cmd"] as? String ?? "") {
         request["token"] = try readControlToken(socketPath: invocation.socketPath)
     }
     var payload = try JSONSerialization.data(withJSONObject: request, options: [.sortedKeys])
@@ -271,10 +424,14 @@ private func run() throws {
     let args = Array(remaining)
     let helpPrefixes = [[], ["panes"], ["pane"], ["pane", "read"], ["pane", "send"],
                         ["pane", "key"], ["pane", "focus"], ["workspace"], ["workspace", "new"],
-                        ["install"], ["uninstall"]]
+                        ["install"], ["uninstall"], ["map"], ["todo"]]
     if args.isEmpty || args == ["help"]
         || (args.last == "--help" && helpPrefixes.contains(Array(args.dropLast()))) {
         print(help)
+        return
+    }
+    if args == ["todo", "help"] {
+        print(todoGuide)
         return
     }
     if args.first == "install" || args.first == "uninstall" {
@@ -309,6 +466,12 @@ private func run() throws {
         let error = response["error"] as? String ?? "unknown-error"
         if error == "pane-requires-local-open" {
             throw CLIError("Open this terminal in Glint first (or explicitly use pane focus PANE), then retry. Pending history, startup and agent restoration require a local view. / 请先在 Glint 中打开此终端（或明确使用 pane focus PANE），再重试；待恢复历史、待启动和 agent 恢复命令须先在本地视图中处理。")
+        }
+        if error == "map-rejected", let message = response["message"] as? String {
+            throw CLIError(message)
+        }
+        if error == "unknown-cmd" {
+            throw CLIError("This Glint is too old for the command; update Glint. / 这个版本的 Glint 还不支持这条命令，请更新 Glint。")
         }
         if error == "invalid-path" {
             throw CLIError("Directory does not exist / 目录不存在: \(invocation.request["cwd"] as? String ?? "")")

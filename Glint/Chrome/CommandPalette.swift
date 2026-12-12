@@ -348,6 +348,15 @@ struct CommandPalette: View {
             tint: actionTint,
             action: { DispatchQueue.main.async { SidePanel.showFoldersWithFocus() } }
         ))
+        // Fork: the project map window. Next runloop, after the palette closes.
+        items.append(.action(
+            title: "Project Map",
+            subtitle: "See what a project is made of and what is done",
+            symbol: "map",
+            shortcut: shortcuts.chord(for: .projectMap).displayString,
+            tint: actionTint,
+            action: { DispatchQueue.main.async { MapWindowController.shared.present(store: store) } }
+        ))
         // Fork: the right panel's Recap page.
         items.append(.action(
             title: "Daily Recap",

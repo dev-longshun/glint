@@ -65,6 +65,28 @@ struct BacklogItem: Identifiable, Equatable {
     var quadrant: BacklogQuadrant?
     /// Order inside the quadrant, smaller first. Written by the panel only.
     var rank: Int?
+    /// Fork: where it hangs on the project map, `板块/功能`. See ProjectMap.
+    var node: String?
+    /// Number of the to-do this one follows up on; the map draws it as a branch.
+    var after: Int?
+    /// Set when the to-do came from user feedback (`woaideyu:feedback/2`).
+    var feedback: String?
+    /// When the agent working on it said this stage is finished (`glint todo
+    /// report`). The user still has to mark it 完成; until then the map
+    /// shows it as 待验收.
+    var reported: String?
+    /// The 阶段小结 section: what the agent says it built, in its own words.
+    var summary: String = ""
+    /// When it was put in the panel's inbox (`yyyy-MM-dd HH:mm`). Only
+    /// matters for to-dos on the project map: those stay on the map until
+    /// someone puts them in the inbox or starts them.
+    var inbox: String?
+
+    /// Shown in the to-do panel. A stage planned on the map stays off the
+    /// panel until it's put in the inbox; anything being worked on shows.
+    var inPanel: Bool {
+        problem != nil || node == nil || inbox != nil || status == .doing || reported != nil
+    }
 
     /// File name minus `.md` and the `007-` number prefix — the secretary
     /// already names files `编号-简短标题`, which makes a good workspace name.
@@ -84,12 +106,14 @@ struct BacklogItem: Identifiable, Equatable {
 enum BacklogDocument {
     static let promptHeading = "## 交接提示词"
     static let originalHeading = "## 原话"
+    static let summaryHeading = "## 阶段小结"
 
     struct Parsed: Equatable {
         var fields: [String: String] = [:]
         var images: [String] = []
         var original = ""
         var prompt = ""
+        var summary = ""
     }
 
     enum ParseError: Error, Equatable {
@@ -101,7 +125,7 @@ enum BacklogDocument {
     /// `# comment` (the template annotates them). Free-text keys like
     /// `title` keep any `#` they contain.
     private static let commentedKeys: Set<String> = ["id", "weight", "status", "created", "started", "closed", "workspace",
-                                                     "images", "quadrant", "rank"]
+                                                     "images", "quadrant", "rank", "after", "reported", "inbox"]
 
     static func lines(_ text: String) -> [String] {
         text.replacingOccurrences(of: "\r\n", with: "\n")
@@ -178,6 +202,7 @@ enum BacklogDocument {
         var section: String?
         var original: [String] = []
         var prompt: [String] = []
+        var summary: [String] = []
         for line in lines[(end + 1)...] {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             if section == promptHeading { prompt.append(line); continue }
@@ -186,7 +211,9 @@ enum BacklogDocument {
                 continue
             }
             if section == originalHeading { original.append(line) }
+            if section == summaryHeading { summary.append(line) }
         }
+        out.summary = summary.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
         out.original = original.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
         out.prompt = prompt.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
         return out
@@ -224,6 +251,32 @@ enum BacklogDocument {
         return (head + ["", promptHeading, "", body, ""]).joined(separator: "\n")
     }
 
+    /// Replace the 阶段小结 section, or add one just above the handoff prompt
+    /// (which has to stay last: the panel copies from its heading to the end
+    /// of the file).
+    static func replaceSummary(_ text: String, with summary: String) throws -> String {
+        var lines = lines(text)
+        let end = try frontmatterEnd(lines)
+        let body = summary.trimmingCharacters(in: .whitespacesAndNewlines)
+        func heading(_ title: String) -> Int? {
+            lines.indices.dropFirst(end + 1).first { lines[$0].trimmingCharacters(in: .whitespaces) == title }
+        }
+        let promptStart = heading(promptHeading)
+        if let start = heading(summaryHeading), promptStart.map({ start < $0 }) ?? true {
+            let stop = lines.indices.dropFirst(start + 1).first {
+                lines[$0].trimmingCharacters(in: .whitespaces).hasPrefix("## ")
+            } ?? lines.count
+            lines.replaceSubrange((start + 1)..<stop, with: ["", body, ""])
+            return lines.joined(separator: "\n")
+        }
+        guard let promptStart else {
+            while lines.last?.trimmingCharacters(in: .whitespaces).isEmpty == true { lines.removeLast() }
+            return (lines + ["", summaryHeading, "", body, ""]).joined(separator: "\n")
+        }
+        lines.insert(contentsOf: [summaryHeading, "", body, ""], at: promptStart)
+        return lines.joined(separator: "\n")
+    }
+
     static func item(url: URL, text: String) -> BacklogItem {
         let fileNumber = Int(url.lastPathComponent.prefix(while: { $0.isNumber }))
         let fallbackTitle = url.deletingPathExtension().lastPathComponent
@@ -258,7 +311,13 @@ enum BacklogDocument {
             original: parsed.original,
             prompt: parsed.prompt,
             quadrant: nonEmpty("quadrant").flatMap(BacklogQuadrant.init(fileValue:)),
-            rank: nonEmpty("rank").flatMap { Int($0) }
+            rank: nonEmpty("rank").flatMap { Int($0) },
+            node: nonEmpty("node"),
+            after: nonEmpty("after").flatMap { Int($0.trimmingCharacters(in: CharacterSet(charactersIn: "# "))) },
+            feedback: nonEmpty("feedback"),
+            reported: nonEmpty("reported"),
+            summary: parsed.summary,
+            inbox: nonEmpty("inbox")
         )
     }
 }
@@ -332,6 +391,38 @@ extension BacklogDocument {
         """
     }
 
+    /// A to-do written through `glint todo add`: waits for review, and
+    /// carries where it hangs on the project map.
+    static func newMappedDocument(number: Int, title: String, project: String, created: String,
+                                  node: String?, after: Int?, said: String, note: String,
+                                  prompt: String, status: BacklogStatus = .review,
+                                  inbox: String? = nil) -> String {
+        let oneLineTitle = title.components(separatedBy: .newlines).joined(separator: " ")
+            .trimmingCharacters(in: .whitespaces)
+        var head = [
+            "---",
+            "id: \(number)",
+            "title: \(yamlScalar(oneLineTitle))",
+            "project: \(yamlScalar(project))",
+            "status: \(status.rawValue)",
+            "created: \(created)",
+            "started:",
+            "closed:",
+            "workspace:",
+            "images:",
+        ]
+        if let node, !node.isEmpty { head.append("node: \(node)") }
+        if let after { head.append("after: \(after)") }
+        if let inbox { head.append("inbox: \(inbox)") }
+        head.append("---")
+        let said = said.trimmingCharacters(in: .whitespacesAndNewlines)
+        let note = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        var body = ["", originalHeading, "", said.isEmpty ? oneLineTitle : said, ""]
+        if !note.isEmpty { body += ["## 备注", "", note, ""] }
+        body += [promptHeading, "", prompt.trimmingCharacters(in: .whitespacesAndNewlines), ""]
+        return (head + body).joined(separator: "\n")
+    }
+
     /// Quote a value only when a YAML reader would misread it bare.
     static func yamlScalar(_ value: String) -> String {
         let risky = value.contains(": ") || value.contains(" #") || value.hasSuffix(":")
@@ -358,7 +449,7 @@ enum BacklogBoard {
     /// The inbox has no ranks: by number, with parked ones (wherever their
     /// file says they were) at the bottom.
     static func lane(_ quadrant: BacklogQuadrant?, in items: [BacklogItem]) -> [BacklogItem] {
-        let readable = items.filter { $0.problem == nil }
+        let readable = items.filter { $0.problem == nil && $0.inPanel }
         guard quadrant != nil else {
             let open = readable.filter { $0.status.isOnBoard && $0.quadrant == nil }.sorted(by: byNumber)
             let parked = readable.filter { $0.status == .parked }.sorted(by: byNumber)
@@ -667,6 +758,10 @@ final class BacklogStore: ObservableObject {
                 text = try BacklogDocument.setField(text, "started", "")
                 text = try BacklogDocument.setField(text, "workspace", "")
             }
+            // Sent back to be worked on again: the agent's "finished" no longer holds.
+            if item.reported != nil {
+                text = try BacklogDocument.setField(text, "reported", "")
+            }
             return text
         }
     }
@@ -725,7 +820,9 @@ final class BacklogStore: ObservableObject {
 
     /// Largest number among the to-dos here and in done/, from the
     /// `007-` file-name prefix the Assistant and the panel both use.
-    func highestNumber() -> Int {
+    func highestNumber() -> Int { Self.highestNumber(in: directory) }
+
+    nonisolated static func highestNumber(in directory: URL) -> Int {
         let fm = FileManager.default
         let dirs = [directory, directory.appendingPathComponent("done", isDirectory: true)]
         let names = dirs.flatMap { (try? fm.contentsOfDirectory(atPath: $0.path)) ?? [] }
@@ -829,10 +926,13 @@ final class BacklogStore: ObservableObject {
         return nil
     }
 
-    /// New workspace in the project folder, named after the to-do, prompt on
-    /// the clipboard, file marked 进行中. The capacity warning is the
+    /// New workspace in the project folder, named after the to-do, file
+    /// marked 进行中. With a start command (Settings → Assistant) the agent
+    /// is launched there with the prompt as its first message; without one
+    /// the prompt goes on the clipboard. The capacity warning is the
     /// caller's job (it's a question for the user, not a refusal).
     func start(_ item: BacklogItem, in store: WorkspaceStore, today: Date = Date(),
+               launch: String? = BacklogStart.savedCommand(),
                copy: (String) -> Void = BacklogStore.copyToPasteboard) -> Result<UUID, StartError> {
         guard item.status != .review else { return .failure(.needsReview) }
         guard let project = item.project else { return .failure(.noProject) }
@@ -840,21 +940,74 @@ final class BacklogStore: ObservableObject {
         guard FileManager.default.fileExists(atPath: project, isDirectory: &isDir), isDir.boolValue else {
             return .failure(.projectMissing(project))
         }
+        let command = launch?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        var input: String?
+        if !command.isEmpty, !item.prompt.isEmpty {
+            let file = promptFile(for: item)
+            do {
+                try FileManager.default.createDirectory(at: file.deletingLastPathComponent(),
+                                                        withIntermediateDirectories: true)
+                try Data((item.prompt + "\n").utf8).write(to: file, options: .atomic)
+                input = BacklogStart.commandLine(command, promptFile: file)
+            } catch {
+                input = nil
+            }
+        }
         let workspaceID: UUID
-        switch store.controlCreateWorkspace(cwd: project, name: item.workspaceName) {
+        switch store.controlCreateWorkspace(cwd: project, name: item.workspaceName, initialInput: input) {
         case let .success(created): workspaceID = created.workspace
         case .failure: return .failure(.createFailed)
         }
-        copy(item.prompt)
+        if input == nil { copy(item.prompt) }
         let wrote = rewrite(item) { text in
             var text = try BacklogDocument.setField(text, "status", BacklogStatus.doing.rawValue)
             text = try BacklogDocument.setField(text, "started", Self.minuteString(today))
+            // Started from the map: it's on today's list from now on.
+            if item.node != nil, item.inbox == nil {
+                text = try BacklogDocument.setField(text, "inbox", Self.minuteString(today))
+            }
             return try BacklogDocument.setField(text, "workspace", workspaceID.uuidString)
         }
         guard wrote else { return .failure(.writeFailed) }
-        flash(String(localized: "Prompt copied. Paste it into the new workspace."))
+        if input != nil {
+            let name = command.split(separator: " ").first.map(String.init) ?? command
+            flash(String(localized: "Started \(name) in the new workspace with the prompt."))
+        } else {
+            flash(String(localized: "Prompt copied. Paste it into the new workspace."))
+        }
         return .success(workspaceID)
     }
+
+    /// Where the prompt goes for the start command to read: the agent gets
+    /// it as its first message, and the terminal shows a short command
+    /// instead of the whole prompt.
+    func promptFile(for item: BacklogItem) -> URL {
+        directory.appendingPathComponent("prompts", isDirectory: true)
+            .appendingPathComponent(item.url.lastPathComponent)
+    }
+
+    /// Map → panel: on today's list. Keeps everything else as it is.
+    @discardableResult
+    func moveToInbox(_ item: BacklogItem, now: Date = Date()) -> Bool {
+        guard item.inbox == nil else { return true }
+        return rewrite(item) { try BacklogDocument.setField($0, "inbox", Self.minuteString(now)) }
+    }
+
+    /// Panel → map: off the panel again (and out of its quadrant). Only for
+    /// to-dos on the map that nobody is working on.
+    @discardableResult
+    func moveToMap(_ item: BacklogItem) -> Bool {
+        guard item.node != nil, item.status != .doing else { return false }
+        knownPlacement[item.id] = nil
+        return rewrite(item) { text in
+            var text = try BacklogDocument.setField(text, "inbox", "")
+            text = try BacklogDocument.setField(text, "quadrant", "")
+            return try BacklogDocument.setField(text, "rank", "")
+        }
+    }
+
+    /// Planned on the map, not in the panel yet.
+    var onlyOnMap: [BacklogItem] { items.filter { !$0.inPanel && !$0.status.isClosed } }
 
     func copyPrompt(_ item: BacklogItem) {
         Self.copyToPasteboard(item.prompt)
@@ -873,5 +1026,35 @@ final class BacklogStore: ObservableObject {
 
     func reveal(_ item: BacklogItem) {
         NSWorkspace.shared.activateFileViewerSelecting([item.url])
+    }
+}
+
+/// Fork: what 开工 types into the new workspace. Kept in UserDefaults:
+/// a per-machine preference (`cc`, `claude`, `codex`…), not shared data.
+enum BacklogStart {
+    static let commandKey = "glint.backlog.startCommand"
+    static let defaultCommand = "claude"
+
+    /// Empty means the old way: prompt on the clipboard, nothing launched.
+    static func savedCommand(_ defaults: UserDefaults = .standard) -> String {
+        defaults.string(forKey: commandKey) ?? defaultCommand
+    }
+
+    /// `claude "$(cat ~/'.glint/backlog/prompts/165-x.md')"`: the shell
+    /// reads the file, so the prompt's quotes and newlines arrive intact.
+    static func commandLine(_ command: String, promptFile: URL) -> String {
+        let path = promptFile.path
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let shown: String
+        if path.hasPrefix(home + "/") {
+            shown = "~/" + quote(String(path.dropFirst(home.count + 1)))
+        } else {
+            shown = quote(path)
+        }
+        return "\(command) \"$(cat \(shown))\""
+    }
+
+    static func quote(_ text: String) -> String {
+        "'" + text.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
 }

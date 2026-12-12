@@ -14,6 +14,7 @@ import Security
 ///     >> {"cmd":"read-text","pane":"…","scrollback":true,"maxLines":1000,"token":"…"}
 ///     >> {"cmd":"list"}   << {"ok":true,"panes":[{"pane":…,"title":…,"cwd":…,"agent":…,"workspaceName":…}]}
 ///     >> {"cmd":"workspace-new","cwd":"/path","name":"…","token":"…"}  << {"ok":true,"workspace":…,"pane":…}
+///     >> {"cmd":"map-show","cwd":"/path","token":"…"}  << {"ok":true,"text":"…"}   (also todo-show / -add / -prompt / -report)
 ///
 /// Auth is **stateless**: each command carries an optional `token`; the
 /// server validates per-line. Terminal read/write commands (`read-text`, `send-*`) require a
@@ -36,6 +37,8 @@ final class ControlBridge {
     private(set) var isRunning = false
 
     private let runDirectory: URL
+    /// Fork: `glint map` / `glint todo`. Tests point it at a temp folder.
+    var mapControl = MapControl()
     private let isEnabled: @MainActor () -> Bool
     private var sessionID = UUID()
 
@@ -261,6 +264,7 @@ final class ControlBridge {
 
         var response = Self.errorResponse("unknown-cmd")
         var readGrid: (pane: String, data: Data, scrollback: Bool, maxLines: Int)?
+        var mapRequest = false
         DispatchQueue.main.sync {
             guard let store = WorkspaceStore.current else {
                 response = Self.errorResponse("bad-request")
@@ -330,8 +334,22 @@ final class ControlBridge {
                 case let .failure(error): response = Self.errorResponse(error.rawValue)
                 }
 
+            case _ where MapControl.commands.contains(cmd):
+                // Fork: project map and to-do files. Plain file work, so it
+                // runs below, off the main queue.
+                mapRequest = true
+
             default:
                 response = Self.errorResponse("unknown-cmd")
+            }
+        }
+        if mapRequest {
+            do {
+                return Self.okResponse(["text": try mapControl.handle(command: cmd, request: obj)])
+            } catch let failure as MapControl.Failure {
+                return Self.serialize(["ok": false, "error": "map-rejected", "message": failure.message])
+            } catch {
+                return Self.errorResponse("bad-request")
             }
         }
         // The main queue owns Ghostty; decoding, span assembly and response JSON
@@ -348,7 +366,7 @@ final class ControlBridge {
 
     static func requiresToken(for command: String) -> Bool {
         command == "send-text" || command == "send-key" || command == "read-text"
-            || command == "workspace-new"
+            || command == "workspace-new" || MapControl.commands.contains(command)
     }
 
     static func readTextMaxLines(_ value: Any?) -> Int? {

@@ -6,6 +6,7 @@ import SwiftUI
 struct AssistantCard: View {
     @EnvironmentObject var store: WorkspaceStore
     @ObservedObject private var backlog = BacklogStore.shared
+    @AppStorage(BacklogStart.commandKey) private var startCommand = BacklogStart.defaultCommand
 
     var body: some View {
         SettingsCard("Assistant",
@@ -42,6 +43,14 @@ struct AssistantCard: View {
                               items: [(value: BacklogLimits.unlimited, label: String(localized: "No limit"))]
                                 + BacklogLimits.totalRange.map { (value: $0, label: String($0)) },
                               listWidth: 110)
+            }
+            SettingsDivider()
+            SettingsRow("Command for Start",
+                        subtitle: "Starting a to-do opens a workspace and runs this with the prompt as the first message, e.g. claude, cc, codex. Leave empty to copy the prompt instead.") {
+                TextField("", text: $startCommand, prompt: Text("Copy only"))
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(.body, design: .monospaced))
+                    .frame(width: 160)
             }
         }
         .onAppear { backlog.reload() }

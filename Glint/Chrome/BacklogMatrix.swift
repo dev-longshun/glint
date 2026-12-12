@@ -109,6 +109,9 @@ struct BacklogLaneView: View {
     /// Non-nil makes the header a collapse toggle (narrow layout).
     var toggleCollapsed: (() -> Void)?
     var emptyHint: LocalizedStringKey?
+    /// Inbox only: stages planned on the project map, not in the panel yet.
+    var onMap = 0
+    var openMap: (() -> Void)?
     let expanded: Set<String>
     let toggleExpanded: (String) -> Void
     @ObservedObject var drag: BacklogDragState
@@ -147,6 +150,10 @@ struct BacklogLaneView: View {
                 Text(verbatim: "\(items.count)").foregroundStyle(TUIStyle.dim)
                 Text("not in a quadrant").foregroundStyle(TUIStyle.dimmer).lineLimit(1)
                 Spacer(minLength: 0)
+                if onMap > 0, let openMap {
+                    TUIButton("\(onMap) on the map", action: openMap)
+                        .help(Text("Stages planned on the project map. They show here once you add them to the inbox or start them."))
+                }
             case let .quadrant(q):
                 Text(verbatim: "■").foregroundStyle(BacklogStyle.color(q))
                 Text(BacklogStyle.title(q)).font(tui.bold).foregroundStyle(BacklogStyle.color(q)).lineLimit(1)

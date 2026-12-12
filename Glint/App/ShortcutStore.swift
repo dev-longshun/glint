@@ -183,6 +183,8 @@ enum ShortcutID: String, Codable, CaseIterable, Identifiable, Sendable {
     case commandPalette
     case findInSidebar
     case favoriteFolders
+    /// Fork: the project map window (MapWindow).
+    case projectMap
     case reviewChanges
     case revealInFinder
     case copyPath
@@ -210,7 +212,7 @@ enum ShortcutID: String, Codable, CaseIterable, Identifiable, Sendable {
             return .panes
         case .newTab, .closeTab, .nextTab, .previousTab:
             return .tabs
-        case .toggleSidebar, .commandPalette, .findInSidebar, .favoriteFolders, .reviewChanges,
+        case .toggleSidebar, .commandPalette, .findInSidebar, .favoriteFolders, .projectMap, .reviewChanges,
              .revealInFinder, .copyPath, .jumpToAttention, .openSettings:
             return .window
         }
@@ -247,6 +249,7 @@ enum ShortcutID: String, Codable, CaseIterable, Identifiable, Sendable {
         case .commandPalette: return "Command Palette"
         case .findInSidebar: return "Find in Sidebar"
         case .favoriteFolders: return "Favorite Folders"
+        case .projectMap: return "Project Map"
         case .reviewChanges: return "Review Changes…"
         case .revealInFinder: return "Reveal in Finder"
         case .copyPath: return "Copy Path"
@@ -388,6 +391,8 @@ final class ShortcutStore: ObservableObject {
             return KeyChord(key: "f", command: true, option: true)
         case .favoriteFolders:
             return KeyChord(key: "o", command: true, shift: true)
+        case .projectMap:
+            return KeyChord(key: "m", command: true, shift: true)
         case .reviewChanges:
             return KeyChord(key: "r", command: true, shift: true)
         case .revealInFinder:

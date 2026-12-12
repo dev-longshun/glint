@@ -156,12 +156,12 @@ final class BacklogTests: XCTestCase {
         var copied: [String] = []
 
         let review = try XCTUnwrap(backlog.item(id: "008-review.md"))
-        XCTAssertEqual(backlog.start(review, in: store, copy: { copied.append($0) }), .failure(.needsReview))
+        XCTAssertEqual(backlog.start(review, in: store, launch: nil, copy: { copied.append($0) }), .failure(.needsReview))
         XCTAssertEqual(store.workspaces.count, before)
 
         let todo = try XCTUnwrap(backlog.item(id: "007-newapi-测速超时.md"))
         let day = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-03T04:00:00Z"))
-        let id = try backlog.start(todo, in: store, today: day, copy: { copied.append($0) }).get()
+        let id = try backlog.start(todo, in: store, today: day, launch: nil, copy: { copied.append($0) }).get()
         XCTAssertEqual(store.workspaces.count, before + 1)
         XCTAssertEqual(store.workspaces.first { $0.id == id }?.displayName, "newapi-测速超时")
         XCTAssertEqual(copied, [todo.prompt])
@@ -173,6 +173,83 @@ final class BacklogTests: XCTestCase {
         let saved = try String(contentsOf: started.url, encoding: .utf8)
         XCTAssertTrue(saved.contains("extra: keep me"))
         XCTAssertTrue(saved.contains("## 备注\n\n在做 Glint 时想到的"))
+    }
+
+    private func mapped(_ number: Int, status: String, inbox: String = "") -> String {
+        """
+        ---
+        id: \(number)
+        title: 阶段 \(number)
+        project: /tmp
+        status: \(status)
+        node: 词汇与词典/拼写背词
+        \(inbox.isEmpty ? "" : "inbox: \(inbox)")
+        ---
+
+        ## 交接提示词
+
+        做第 \(number) 步，提示词里有 "引号" 和 'it''s'。
+        """
+    }
+
+    func testStagesOnTheMapStayOffThePanelUntilMovedToTheInbox() throws {
+        let dir = try directory()
+        try Data(sample.utf8).write(to: dir.appendingPathComponent("007-plain.md"))
+        try Data(mapped(20, status: "待办").utf8).write(to: dir.appendingPathComponent("020-planned.md"))
+        try Data(mapped(21, status: "待办", inbox: "2026-12-12 09:00").utf8).write(to: dir.appendingPathComponent("021-inbox.md"))
+        try Data(mapped(22, status: "进行中").utf8).write(to: dir.appendingPathComponent("022-doing.md"))
+        let backlog = BacklogStore(directory: dir)
+        backlog.reload()
+
+        func panel() -> [String] {
+            ([nil] + BacklogQuadrant.allCases.map(Optional.some))
+                .flatMap { BacklogBoard.lane($0, in: backlog.items) }.map(\.id).sorted()
+        }
+        XCTAssertEqual(panel(), ["007-plain.md", "021-inbox.md", "022-doing.md"])
+        XCTAssertEqual(backlog.onlyOnMap.map(\.id), ["020-planned.md"])
+
+        XCTAssertTrue(backlog.moveToInbox(try XCTUnwrap(backlog.item(id: "020-planned.md"))))
+        XCTAssertTrue(panel().contains("020-planned.md"))
+        XCTAssertTrue(backlog.place("020-planned.md", in: .important, before: nil))
+
+        XCTAssertTrue(backlog.moveToMap(try XCTUnwrap(backlog.item(id: "020-planned.md"))))
+        let back = try XCTUnwrap(backlog.item(id: "020-planned.md"))
+        XCTAssertNil(back.inbox)
+        XCTAssertNil(back.quadrant, "back on the map means out of its quadrant too")
+        XCTAssertFalse(panel().contains("020-planned.md"))
+        XCTAssertFalse(backlog.moveToMap(try XCTUnwrap(backlog.item(id: "022-doing.md"))),
+                       "one being worked on stays in the panel")
+        XCTAssertFalse(backlog.moveToMap(try XCTUnwrap(backlog.item(id: "007-plain.md"))),
+                       "a to-do that isn't on the map has nowhere to go back to")
+    }
+
+    func testStartLaunchesTheCommandWithThePromptFile() throws {
+        let dir = try directory()
+        try Data(mapped(20, status: "待办").utf8).write(to: dir.appendingPathComponent("020-planned.md"))
+        let backlog = BacklogStore(directory: dir)
+        backlog.reload()
+        let store = WorkspaceStore(activity: PaneActivityStore())
+        var copied: [String] = []
+        let item = try XCTUnwrap(backlog.item(id: "020-planned.md"))
+
+        let id = try backlog.start(item, in: store, launch: "cc", copy: { copied.append($0) }).get()
+        XCTAssertTrue(copied.isEmpty, "the agent gets the prompt; the clipboard is left alone")
+        let file = backlog.promptFile(for: item)
+        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), item.prompt + "\n")
+        let started = try XCTUnwrap(backlog.item(id: "020-planned.md"))
+        XCTAssertEqual(started.status, .doing)
+        XCTAssertEqual(started.workspace, id)
+        XCTAssertNotNil(started.inbox, "started from the map: on today's list from now on")
+        XCTAssertTrue(started.inPanel)
+    }
+
+    func testStartCommandLineQuotesThePath() {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        let file = home.appendingPathComponent(".glint/backlog/prompts/165-拼写 一轮's.md")
+        XCTAssertEqual(BacklogStart.commandLine("cc", promptFile: file),
+                       #"cc "$(cat ~/'.glint/backlog/prompts/165-拼写 一轮'\''s.md')""#)
+        XCTAssertEqual(BacklogStart.commandLine("claude", promptFile: URL(fileURLWithPath: "/tmp/a b.md")),
+                       #"claude "$(cat '/tmp/a b.md')""#)
     }
 
     func testApproveSavesPromptAndLeavingInProgressClearsWorkspace() throws {

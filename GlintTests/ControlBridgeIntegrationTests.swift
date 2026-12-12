@@ -123,6 +123,55 @@ final class ControlBridgeIntegrationTests: XCTestCase {
         XCTAssertEqual(store.selectedWorkspaceID, target.id)
     }
 
+    /// Fork: `glint map` / `glint todo` through the real CLI and socket.
+    func testCLIReadsTheMapAndAddsAStage() async throws {
+        let root = try directory()
+        let repo = root.appendingPathComponent("repo", isDirectory: true)
+        let projects = root.appendingPathComponent("projects", isDirectory: true)
+        let backlog = root.appendingPathComponent("backlog", isDirectory: true)
+        for folder in [repo, projects, backlog] {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
+        try "---\nname: 示例\ndirs:\n  - \(repo.path)\n---\n- 词汇\n  - 生词本：收词 [已有]\n"
+            .write(to: projects.appendingPathComponent("demo.md"), atomically: true, encoding: .utf8)
+        let promptFile = root.appendingPathComponent("prompt.md")
+        try "做拼写练习页".write(to: promptFile, atomically: true, encoding: .utf8)
+        let store = WorkspaceStore(activity: PaneActivityStore())
+        _ = store
+        let bridge = ControlBridge(runDirectory: root, isEnabled: { true })
+        bridge.mapControl = MapControl(projectsDirectory: projects, backlogDirectory: backlog)
+        bridge.start()
+        defer { bridge.stop() }
+        let prefix = ["--socket", bridge.socketPath]
+
+        let added = try await cli(prefix + ["todo", "add", "--title", "拼写练习页", "--cwd", repo.path,
+                                            "--node", "词汇/背单词", "--new-feature", "键盘拼写",
+                                            "--file", promptFile.path])
+        XCTAssertEqual(added.status, 0, added.error)
+        XCTAssertTrue(added.output.contains("已记为 #1"), added.output)
+
+        let shown = try await cli(prefix + ["map", "--cwd", repo.path])
+        XCTAssertEqual(shown.status, 0, shown.error)
+        XCTAssertTrue(shown.output.contains("- 背单词：键盘拼写"), shown.output)
+        XCTAssertTrue(shown.output.contains("#1 拼写练习页 [待审核]"), shown.output)
+
+        let reported = try await cli(prefix + ["todo", "report", "#1", "--file", promptFile.path])
+        XCTAssertEqual(reported.status, 0, reported.error)
+        XCTAssertTrue(reported.output.contains("待验收"), reported.output)
+
+        let typo = try await cli(prefix + ["todo", "add", "--title", "x", "--cwd", repo.path,
+                                           "--node", "词汇/没有", "--file", promptFile.path])
+        XCTAssertEqual(typo.status, 1)
+        XCTAssertTrue(typo.error.contains("生词本"), typo.error)
+
+        let noFile = try await cli(prefix + ["todo", "prompt", "1"])
+        XCTAssertEqual(noFile.status, 2)
+
+        let guide = try await cli(["todo", "help"])
+        XCTAssertEqual(guide.status, 0)
+        XCTAssertTrue(guide.output.contains("glint todo report"), guide.output)
+    }
+
     /// Fork: helper-agent commands — workspace context in `list`, named
     /// workspace creation, token requirement and path validation.
     func testCLICreatesNamedWorkspaceAndListsWorkspaceContext() async throws {

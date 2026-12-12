@@ -182,6 +182,19 @@ Glint 是**为 AI 代理打造的 macOS 终端**，底层基于 [Ghostty](https:
    - `windows/` 整个目录、`.github/workflows/build-windows.yml`：上游没有，整段保留  
    - `.github/workflows/build-dmg.yml` 和 `ci.yml` 的 `paths-ignore: windows/**`：只改 Windows 代码时不跑 Mac 构建、不发 DMG。上游若改这两个工作流的触发条件：保留这几行  
 
+21. **项目地图（规划用的独立窗口 + 给 Agent 的地图命令）**  
+   - 用途：一个项目有哪些功能、每个功能做到什么程度、还差什么；新想法由秘书看着地图定位置、拆阶段，干活的 Agent 交接时自己更新。默认只显示待开发的，做完的收成一行  
+   - 数据：一个项目一份 `~/.glint/projects/<名字>.md`（头部 `name` / `dirs`，正文顶格 `- ` 是板块、缩进 `- ` 是功能，行尾 `[已有]` / `[已砍]`；功能下面缩进的 `现状：` `代码：` `依赖：` 三行是给 AI 看的档案）。待办文件头部的 `node: 板块/功能` 把它挂到功能下，`after: 编号` 表示接着哪条做（一串 `after` 就是阶段一、二、三）；`reported` + 「## 阶段小结」是干活的 Agent 报告做完（地图显示待验收，只有用户能标完成）。不放 UserDefaults：秘书要读写，正式版和 Debug 版要一致。地图不存待办本身，也不存坐标  
+   - `Glint/Workspace/ProjectMap.swift`：`MapDocument`（解析）、`MapProject.owns`（一个项目可以跨多个目录，兼容 `/System/Volumes/Data` 写法）、`MapTree`（挂载；没有 `node` 或指向不存在的功能进「未归类」；`after` 成环时丢掉后一条）、`MapPhase`（可开工 / 等 #N / 待审核 / 进行中 / 待验收…）、`ProjectMapStore`（窗口打开时每 2 秒按文件签名检查，读 `backlog/` 和 `done/`）；`Glint/Workspace/Backlog.swift` 的 `BacklogItem.node` / `after` / `feedback` / `reported` / `summary`、`BacklogDocument.replaceSummary`（小结插在交接提示词前面，提示词必须是最后一节）、`setStatus` 离开进行中时清掉 `reported`  
+   - `Glint/Workspace/MapControl.swift`：`glint map`（把地图打印成文字；`--area` / `--feature` 给出现状、代码、依赖和每条待办的小结）和 `glint todo show / add / prompt / report`。纯文件操作，在控制连接自己的线程上跑。`todo add` 固定写「待审核」、校验 `--node`（板块或功能写错就拒绝并列出现有的，不让待办掉进未归类）、`--new-feature` 连功能一起写进项目文件、`--before` 插到链中间、提示词末尾加一行「【地图】」脚注让干活的 Agent 知道去看 `glint todo help`；`report` 不改状态。`Glint/Agent/ControlBridge.swift` 的 `map-show` / `todo-*`（都要 token，`mapControl` 可注入）；`CLI/main.swift` 的 `map` / `todo` 子命令和 `todoGuide`（`glint todo help`，干活 Agent 的交接规矩，改规矩改这里）  
+   - 秘书：`AssistantWorkspace.rulesTemplate` 的「项目地图」一节（新想法 → 看地图 → 定位置、找能复用的、拆阶段 → 直接记成待审核）和权限模板里的 `Bash(glint map:*)` / `Bash(glint todo:*)` / `Edit(~/.glint/projects/**)`。已有的 `~/.glint/assistant/AGENTS.md` 不会被覆盖，改模板后要手工同步  
+   - 地图和待办面板的分工：挂在地图上的待办（有 `node`）默认只在地图里，待办文件头有 `inbox: 时间` 才进面板（`BacklogItem.inPanel`，`BacklogBoard.lane` 按它过滤；进行中、待验收的总在面板里）。地图卡片「加入收件箱 / 移回地图」、面板右键「移回地图」（`BacklogStore.moveToInbox` / `moveToMap`，移回会清掉象限）、`glint todo add --inbox`；从地图开工时自动补 `inbox`。收件箱标题旁「地图里 N 条」打开地图  
+   - 开工直接启动 Agent：`BacklogStore.start` 把提示词写到 `~/.glint/backlog/prompts/<文件名>`，新工作区第一个窗格打 `命令 "$(cat 文件)"`（`BacklogStart.commandLine`，经 `controlCreateWorkspace(initialInput:)`）。命令在设置 → 秘书「开工时运行的命令」（`glint.backlog.startCommand`，默认 `claude`，留空 = 旧行为复制提示词）。待办面板和地图共用这一条  
+   - `Glint/Workspace/MapLayout.swift`：自动排版，单位是终端字符格。板块横排，板块内功能和待办竖着缩进往下排，一条链的各阶段按先后竖着排并带阶段号。`MapViewMode.planned`（默认）只排还有待办没做完的功能，链只要有一段没完就整条保留，其余功能折成一行「已有 N 项 ▸」，点开只列名字。功能不横排：真实项目有几十个功能，横排会变成二十屏宽的长条  
+   - `Glint/Chrome/MapCanvasView.swift`：`MapRenderer`（纯绘制，可离屏渲染；方块上边框写下一步状态，可开工的用链接色）、`MapCanvasNSView`（平移、缩放、点击命中；缩放低于 `farScale` 时待办画成色块、只留名字）；`Glint/Chrome/MapWindow.swift`：`MapWindowController`（自管 NSWindow，同审阅窗）、顶栏（待开发 / 全部，存 `glint.map.view`）、待办卡片（按钮少用的靠左、常用的靠右、最右是主操作：左 `[放弃] [复制提示词]`，右按状态是 `[通过] [通过并开工]` / `[加入收件箱] [开工]` / `[完成] [跳到工作区]` / `[打回] [完成]`；「打开文件」「在 Finder 中显示」收进标题行 `[···]`；交接提示词可直接改，停手 0.8 秒自动存，「【地图】」脚注不显示、保存时补回（`MapControl.splitFooter`）；全部走 `BacklogStore` 和 `BacklogActions`，和待办面板同一套；开工后 `WorkspaceStore.revealWorkspaceInMainWindow` 切回主窗口的终端）、功能卡片（现状、代码、依赖、`[+ 加一个阶段]` 直接写成「待办」，可「加上并开工」）  
+   - 入口：`ContentView` 工具栏地图按钮、`GlintApp`「显示」菜单「Project Map」、`CommandPalette` 同名条目、`ShortcutID.projectMap`（默认 ⌘⇧M）。测试 `ProjectMapTests`（带 `TEST_RUNNER_GLINT_MAP_SNAPSHOT=路径前缀` 跑时会把真实地图和窗口渲染成 PNG）、`MapControlTests`、`ControlBridgeIntegrationTests.testCLIReadsTheMapAndAddsAStage`  
+   - 上游若改 `BacklogDocument.item` / `setStatus`、ControlBridge 命令表、CLI 参数解析、秘书规则模板、工具栏按钮组、「显示」菜单或给 `ShortcutID` 加默认键：保留以上挂点，默认键不得与 ⌘⇧M 冲突  
+
 ### 同步操作红线
 
 - **禁止**：`git reset --hard upstream/main`、`git checkout upstream/main -- .`、无审查的 `theirs` 全收、把冲突一律选成上游。  

@@ -189,6 +189,8 @@ struct BacklogPanel: View {
                     ? "Tell the Assistant what you want done; it writes the to-do here for you to review."
                     : "New to-dos land here. Drag one into a quadrant; drop it back here to take it out. Right-click to park or drop.")
                 : nil,
+            onMap: lane == .inbox ? backlog.onlyOnMap.count : 0,
+            openMap: { MapWindowController.shared.present(store: store) },
             expanded: expanded,
             toggleExpanded: toggle,
             drag: drag,
@@ -450,6 +452,9 @@ struct BacklogRow: View {
                 Button(BacklogStyle.title(quadrant)) { backlog.place(item.id, in: quadrant, before: nil) }
             }
         }
+        if item.node != nil, item.status != .doing {
+            Button("Back to Map") { backlog.moveToMap(item) }
+        }
         if inQuadrant {
             Button("Back to Inbox") { backlog.place(item.id, in: nil, before: nil) }
         } else {
@@ -704,20 +709,26 @@ enum BacklogActions {
         BacklogStore.shared.setStatus(item, status)
     }
 
-    static func requestStart(_ item: BacklogItem, store: WorkspaceStore) {
+    /// Returns the new workspace, nil when it didn't start.
+    @discardableResult
+    static func requestStart(_ item: BacklogItem, store: WorkspaceStore) -> UUID? {
         let backlog = BacklogStore.shared
-        guard let fresh = backlog.item(id: item.id) else { return }
+        guard let fresh = backlog.item(id: item.id) else { return nil }
         if fresh.status == .review {
             BacklogReviewState.shared.open(fresh, mode: .review)
-            return
+            return nil
         }
         // Already counted when it's the one in progress being given a workspace.
-        if fresh.status != .doing, !confirmCapacity(for: fresh) { return }
-        if case let .failure(error) = backlog.start(fresh, in: store) {
+        if fresh.status != .doing, !confirmCapacity(for: fresh) { return nil }
+        switch backlog.start(fresh, in: store) {
+        case let .success(id):
+            return id
+        case let .failure(error):
             let alert = NSAlert()
             alert.messageText = String(localized: "Couldn't start this to-do")
             alert.informativeText = error.message
             alert.runModal()
+            return nil
         }
     }
 

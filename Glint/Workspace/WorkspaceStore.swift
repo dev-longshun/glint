@@ -3677,13 +3677,14 @@ final class WorkspaceStore: ObservableObject {
     /// Fork: `glint workspace new` — always appends a fresh workspace at `cwd`
     /// (no folder dedupe: a task gets its own workspace even when the project
     /// already has one), names it, and switches to it.
-    func controlCreateWorkspace(cwd: String, name: String?) -> Result<(workspace: UUID, pane: String), WorkspaceControlError> {
+    func controlCreateWorkspace(cwd: String, name: String?,
+                                initialInput: String? = nil) -> Result<(workspace: UUID, pane: String), WorkspaceControlError> {
         guard let directory = WebRemoteProjectPath.resolveExistingDirectory(cwd) else {
             return .failure(.invalidPath)
         }
         let trimmed = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard trimmed.count <= 100 else { return .failure(.badRequest) }
-        let wsID = appendFolderWorkspace(directory)
+        let wsID = appendFolderWorkspace(directory, initialInput: initialInput)
         if !trimmed.isEmpty { renameWorkspace(wsID, to: trimmed) }
         return .success((wsID, "\(wsID.uuidString):0"))
     }
@@ -3749,6 +3750,19 @@ final class WorkspaceStore: ObservableObject {
         newTab(cwd: path)
         FolderShelf.shared.noteUsed(path)
         return true
+    }
+
+    /// Fork: from another window (the project map): select the workspace,
+    /// bring the main window forward and put the keyboard in its terminal.
+    func revealWorkspaceInMainWindow(_ id: UUID) {
+        selectWorkspace(id)
+        NSApp.activate(ignoringOtherApps: true)
+        DispatchQueue.main.async { [weak self] in
+            guard let surface = self?.currentFocusedSurfaceView,
+                  let window = surface.window else { return }
+            window.makeKeyAndOrderFront(nil)
+            window.makeFirstResponder(surface)
+        }
     }
 
     /// Hand the keyboard back to the selected workspace's terminal.
@@ -4624,10 +4638,11 @@ final class WorkspaceStore: ObservableObject {
 
     /// New workspace at `directory`, named after the folder; upgraded to
     /// `.localRepo` once git reports the repo root.
-    private func appendFolderWorkspace(_ directory: String) -> UUID {
+    private func appendFolderWorkspace(_ directory: String, initialInput: String? = nil) -> UUID {
         let dirName = (directory as NSString).lastPathComponent
         let wsID = appendWorkspace(cwd: directory, source: .plain,
-                                   name: dirName.isEmpty ? String(localized: "New workspace") : dirName)
+                                   name: dirName.isEmpty ? String(localized: "New workspace") : dirName,
+                                   initialInput: initialInput)
         Task {
             if let root = await git.repoRoot(at: directory),
                let i = workspaces.firstIndex(where: { $0.id == wsID }) {
