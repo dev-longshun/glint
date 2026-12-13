@@ -10707,17 +10707,6 @@
         }
       }
     },
-    "Starting a to-do opens a workspace and runs this with the prompt as the first message, e.g. claude, cc, codex. Leave empty to copy the prompt instead.": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "开工时新开工作区并运行这条命令，提示词作为第一条消息带进去，例如 claude、cc、codex。留空则改为复制提示词。"
-          }
-        }
-      }
-    },
     "Copy only": {
       "extractionState": "manual",
       "localizations": {
@@ -10725,6 +10714,105 @@
           "stringUnit": {
             "state": "translated",
             "value": "只复制"
+          }
+        }
+      }
+    },
+    "Pair Start": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "双终端开工"
+          }
+        }
+      }
+    },
+    "Started %@ (doing) and %@ (checking) side by side.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已左右分屏启动 %1$@（执行）和 %2$@（验收）。"
+          }
+        }
+      }
+    },
+    "Acceptance Criteria": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "验收标准"
+          }
+        }
+      }
+    },
+    "Deterministic: Codex does it, Claude checks it": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "确定性任务：Codex 执行，Claude 验收"
+          }
+        }
+      }
+    },
+    "Clear finish line, nothing for you to decide. Pair Start lets Claude check the work and mark it done.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "完成标准清楚、没有要你拿主意的事。双终端开工时由 Claude 验收并标完成。"
+          }
+        }
+      }
+    },
+    "Checked by Claude": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Claude 验收"
+          }
+        }
+      }
+    },
+    "Executor for Pair Start": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "双终端开工的执行者"
+          }
+        }
+      }
+    },
+    "Pair Start runs this in the left pane to do the work, e.g. codex, cx. Glint adds --no-daemon for Codex, or it can't see Codex stop.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "双终端开工时在左边窗格运行，负责干活，例如 codex、cx。Codex 会自动加上 --no-daemon，否则 Glint 看不到它停下。"
+          }
+        }
+      }
+    },
+    "Starting a to-do opens a workspace and runs this with the prompt as the first message, e.g. claude, cc, codex. Leave empty to copy the prompt instead. Pair Start runs it in the right pane as the reviewer, with Edit and Write turned off.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "开工时新开工作区并运行这条命令，提示词作为第一条消息带进去，例如 claude、cc、codex。留空则改为复制提示词。双终端开工时它在右边窗格当验收者，禁用 Edit 和 Write。"
           }
         }
       }

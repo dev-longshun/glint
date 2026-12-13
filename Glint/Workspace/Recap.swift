@@ -20,6 +20,8 @@ struct RecapEntry: Identifiable, Equatable {
     var closed: String
     var original: String = ""
     var prompt: String = ""
+    /// `claude` when the reviewer of a pair start closed it.
+    var closedBy: String?
 
     var day: String { String(closed.prefix(10)) }
 
@@ -57,6 +59,7 @@ struct RecapEntry: Identifiable, Equatable {
                   status: item.status == .dropped ? .dropped : .done,
                   quadrant: item.quadrant, started: item.started, closed: closed,
                   original: item.original, prompt: item.prompt)
+        closedBy = item.closedBy
     }
 }
 

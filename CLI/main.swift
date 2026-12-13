@@ -15,9 +15,11 @@ Usage / 用法:
   glint [--debug | --socket PATH] map [--cwd DIR | --project NAME] [--area NAME] [--feature NAME]
   glint [--debug | --socket PATH] todo show N
   glint [--debug | --socket PATH] todo add --title TITLE [--name SHORT] [--cwd DIR] [--node AREA/FEATURE]
-        [--new-feature NOTE [--needs A、B]] [--after N | --before N] [--said TEXT] [--note TEXT] [--inbox] --file FILE
+        [--new-feature NOTE [--needs A、B]] [--after N | --before N] [--said TEXT] [--note TEXT] [--inbox] [--pair] --file FILE
   glint [--debug | --socket PATH] todo prompt N --file FILE
   glint [--debug | --socket PATH] todo report N --file FILE
+  glint [--debug | --socket PATH] todo criteria N --file FILE
+  glint [--debug | --socket PATH] todo done N
   glint todo help
   glint install [--directory DIR]
   glint uninstall [--directory DIR]
@@ -43,8 +45,9 @@ workspace new always opens a new workspace at DIR and switches to it.
 workspace new 总是在 DIR 新建一个工作区并切换过去。
 map prints a project's map (~/.glint/projects) as text: features, what is built, open to-dos.
 map 把项目地图打印成文字：有哪些功能、做到什么程度、还有哪些待办。
-todo add/prompt/report write to-do files in ~/.glint/backlog; --file - reads stdin. See `glint todo help`.
-todo add/prompt/report 改写待办文件；--file - 从标准输入读。干活的 Agent 先看 glint todo help。
+todo add/prompt/report/criteria write to-do files in ~/.glint/backlog; --file - reads stdin. See `glint todo help`.
+todo add/prompt/report/criteria 改写待办文件；--file - 从标准输入读。干活的 Agent 先看 glint todo help。
+todo done is only for the reviewer of a pair start (mode: pair, in progress). / todo done 只给双终端开工的验收者用。
 Install creates ~/.local/bin/glint; add ~/.local/bin to PATH if needed.
 安装创建 ~/.local/bin/glint 链接；必要时将 ~/.local/bin 加入 PATH。
 Reinstall is refused; uninstall removes only this CLI's link.
@@ -89,8 +92,18 @@ Glint 项目地图 · 干活的 Agent 怎么配合
      用用户的口吻，不规定怎么实现。
   3. 告诉用户：#N 已标为待验收，请在 Glint 里验收后点「完成」；下一阶段 #M 的提示词已更新。
 
+双终端开工（只给验收者看）
+  用户点「双终端开工」时，左边窗格是执行者（Codex），右边是验收者（Claude）。验收者的提示词由 Glint 写好，
+  里面有两边窗格的地址。验收者额外用两条命令：
+    glint todo criteria N --file 标准.md   写待办的「验收标准」一节：编译命令、要跑的测试、哪些行为要对
+    glint todo done N                      验收通过后标完成，文件头记一行 closed_by: claude
+  todo done 只对 mode: pair、进行中、已经写过阶段小结（todo report）的那一条有效，其余一律拒绝。
+  它只给双终端的验收者用：执行者、普通开工的 Agent 都不能用它。
+  执行者停下时，Glint 会在验收者的窗格里打一行「【执行者停下了】」。
+  来回三轮还不合格，或碰到要用户拿主意的事：只 report 写清卡在哪，不标完成，交给用户。
+
 规矩
-  - 你不能把待办标成完成，也不改别的待办的状态：验收是用户的事。
+  - 你不能把待办标成完成，也不改别的待办的状态：验收是用户的事（双终端的验收者除外，见上一节）。
   - 项目里另有任务档案（docs/tasks/*.md）的，详细过程照常记在档案里。
     阶段的状态和交接提示词以待办为准，提示词里写上档案路径即可，不要两边各写一套。
   - --file - 表示从标准输入读。临时文件写在系统临时目录，不要留在项目里。
@@ -198,20 +211,25 @@ private func parse(_ arguments: [String], socketPath: String) throws -> Invocati
     if args.first == "todo" {
         args.removeFirst()
         guard let action = args.first else {
-            throw CLIError("Expected todo show|add|prompt|report|help / 请输入 todo 子命令", code: 2)
+            throw CLIError("Expected todo show|add|prompt|report|criteria|done|help / 请输入 todo 子命令", code: 2)
         }
         args.removeFirst()
         var request: [String: Any] = [:]
         switch action {
-        case "show":
-            request = ["cmd": "todo-show", "number": try todoNumber(&args)]
-            guard args.isEmpty else { throw CLIError("todo show accepts only a number / 只接受编号", code: 2) }
+        case "show", "done":
+            request = ["cmd": "todo-\(action)", "number": try todoNumber(&args)]
+            guard args.isEmpty else { throw CLIError("todo \(action) accepts only a number / 只接受编号", code: 2) }
         case "add":
             request = ["cmd": "todo-add", "cwd": FileManager.default.currentDirectoryPath]
             // The one flag without a value: also put it in the panel's inbox.
             if let i = args.firstIndex(of: "--inbox") {
                 args.remove(at: i)
                 request["inbox"] = true
+            }
+            // Also valueless: a deterministic to-do (mode: pair).
+            if let i = args.firstIndex(of: "--pair") {
+                args.remove(at: i)
+                request["pair"] = true
             }
             try mapOptions(&args, keys: ["--title": "title", "--cwd": "cwd", "--node": "node",
                                          "--new-feature": "newFeature", "--needs": "needs",
@@ -220,13 +238,13 @@ private func parse(_ arguments: [String], socketPath: String) throws -> Invocati
                                          "--file": "text"],
                            numeric: ["--after", "--before"], into: &request)
             guard request["title"] != nil else { throw CLIError("--title is required / 必须指定 --title", code: 2) }
-        case "prompt", "report":
+        case "prompt", "report", "criteria":
             request = ["cmd": "todo-\(action)", "number": try todoNumber(&args)]
             try mapOptions(&args, keys: ["--file": "text"], into: &request)
         default:
             throw CLIError("Unknown todo command / 未知 todo 命令: \(action)", code: 2)
         }
-        if action != "show", request["text"] == nil {
+        if action != "show", action != "done", request["text"] == nil {
             throw CLIError("--file is required (use --file - for stdin) / 必须指定 --file（--file - 从标准输入读）", code: 2)
         }
         return Invocation(socketPath: socketPath, request: request, plainText: true)
@@ -375,7 +393,7 @@ private func transact(_ invocation: Invocation) throws -> [String: Any] {
     }
     var request = invocation.request
     if ["send-text", "send-key", "read-text", "workspace-new", "map-show", "todo-show", "todo-add",
-        "todo-prompt", "todo-report"].contains(request["cmd"] as? String ?? "") {
+        "todo-prompt", "todo-report", "todo-criteria", "todo-done"].contains(request["cmd"] as? String ?? "") {
         request["token"] = try readControlToken(socketPath: invocation.socketPath)
     }
     var payload = try JSONSerialization.data(withJSONObject: request, options: [.sortedKeys])

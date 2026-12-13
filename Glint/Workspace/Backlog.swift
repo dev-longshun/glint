@@ -81,6 +81,15 @@ struct BacklogItem: Identifiable, Equatable {
     /// matters for to-dos on the project map: those stay on the map until
     /// someone puts them in the inbox or starts them.
     var inbox: String?
+    /// `mode: pair`: a to-do with a clear finish line and nothing for the
+    /// user to decide, so it can be started on two terminals (Codex does
+    /// the work, Claude checks it and may close it). See PairStart.
+    var isPair = false
+    /// Who closed it when it wasn't the user: `claude` for the reviewer of
+    /// a pair start (`glint todo done`). The Recap page shows it.
+    var closedBy: String?
+    /// The 验收标准 section the reviewer writes before handing the work over.
+    var criteria: String = ""
 
     /// Shown in the to-do panel. A stage planned on the map stays off the
     /// panel until it's put in the inbox; anything being worked on shows.
@@ -107,6 +116,8 @@ enum BacklogDocument {
     static let promptHeading = "## 交接提示词"
     static let originalHeading = "## 原话"
     static let summaryHeading = "## 阶段小结"
+    static let criteriaHeading = "## 验收标准"
+    static let pairMode = "pair"
 
     struct Parsed: Equatable {
         var fields: [String: String] = [:]
@@ -114,6 +125,7 @@ enum BacklogDocument {
         var original = ""
         var prompt = ""
         var summary = ""
+        var criteria = ""
     }
 
     enum ParseError: Error, Equatable {
@@ -125,7 +137,8 @@ enum BacklogDocument {
     /// `# comment` (the template annotates them). Free-text keys like
     /// `title` keep any `#` they contain.
     private static let commentedKeys: Set<String> = ["id", "weight", "status", "created", "started", "closed", "workspace",
-                                                     "images", "quadrant", "rank", "after", "reported", "inbox"]
+                                                     "images", "quadrant", "rank", "after", "reported", "inbox",
+                                                     "mode", "closed_by"]
 
     static func lines(_ text: String) -> [String] {
         text.replacingOccurrences(of: "\r\n", with: "\n")
@@ -203,6 +216,7 @@ enum BacklogDocument {
         var original: [String] = []
         var prompt: [String] = []
         var summary: [String] = []
+        var criteria: [String] = []
         for line in lines[(end + 1)...] {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             if section == promptHeading { prompt.append(line); continue }
@@ -212,7 +226,9 @@ enum BacklogDocument {
             }
             if section == originalHeading { original.append(line) }
             if section == summaryHeading { summary.append(line) }
+            if section == criteriaHeading { criteria.append(line) }
         }
+        out.criteria = criteria.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
         out.summary = summary.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
         out.original = original.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
         out.prompt = prompt.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -255,6 +271,17 @@ enum BacklogDocument {
     /// (which has to stay last: the panel copies from its heading to the end
     /// of the file).
     static func replaceSummary(_ text: String, with summary: String) throws -> String {
+        try replaceSection(text, heading: summaryHeading, with: summary)
+    }
+
+    /// Replace the 验收标准 section the same way: above the handoff prompt.
+    static func replaceCriteria(_ text: String, with criteria: String) throws -> String {
+        try replaceSection(text, heading: criteriaHeading, with: criteria)
+    }
+
+    /// Replace the section under `heading`, or add one just above the
+    /// handoff prompt (or at the end when there is none).
+    static func replaceSection(_ text: String, heading summaryHeading: String, with summary: String) throws -> String {
         var lines = lines(text)
         let end = try frontmatterEnd(lines)
         let body = summary.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -317,7 +344,10 @@ enum BacklogDocument {
             feedback: nonEmpty("feedback"),
             reported: nonEmpty("reported"),
             summary: parsed.summary,
-            inbox: nonEmpty("inbox")
+            inbox: nonEmpty("inbox"),
+            isPair: nonEmpty("mode")?.lowercased() == pairMode,
+            closedBy: nonEmpty("closed_by"),
+            criteria: parsed.criteria
         )
     }
 }
@@ -396,7 +426,7 @@ extension BacklogDocument {
     static func newMappedDocument(number: Int, title: String, project: String, created: String,
                                   node: String?, after: Int?, said: String, note: String,
                                   prompt: String, status: BacklogStatus = .review,
-                                  inbox: String? = nil) -> String {
+                                  inbox: String? = nil, pair: Bool = false) -> String {
         let oneLineTitle = title.components(separatedBy: .newlines).joined(separator: " ")
             .trimmingCharacters(in: .whitespaces)
         var head = [
@@ -414,6 +444,7 @@ extension BacklogDocument {
         if let node, !node.isEmpty { head.append("node: \(node)") }
         if let after { head.append("after: \(after)") }
         if let inbox { head.append("inbox: \(inbox)") }
+        if pair { head.append("mode: \(pairMode)") }
         head.append("---")
         let said = said.trimmingCharacters(in: .whitespacesAndNewlines)
         let note = note.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -797,13 +828,14 @@ final class BacklogStore: ObservableObject {
             return false
         }
         let moved = (try? Self.move(item.url, into: doneDirectory)) != nil
+        PairRegistry.shared.invalidate()
         reload()
         return moved
     }
 
     /// Move into `folder` under the same name, or `name-2.md`, `-3`… when
     /// taken.
-    private static func move(_ url: URL, into folder: URL) throws {
+    nonisolated static func move(_ url: URL, into folder: URL) throws {
         let fm = FileManager.default
         try fm.createDirectory(at: folder, withIntermediateDirectories: true)
         var target = folder.appendingPathComponent(url.lastPathComponent)
@@ -934,23 +966,14 @@ final class BacklogStore: ObservableObject {
     func start(_ item: BacklogItem, in store: WorkspaceStore, today: Date = Date(),
                launch: String? = BacklogStart.savedCommand(),
                copy: (String) -> Void = BacklogStore.copyToPasteboard) -> Result<UUID, StartError> {
-        guard item.status != .review else { return .failure(.needsReview) }
+        if let problem = startProblem(item) { return .failure(problem) }
         guard let project = item.project else { return .failure(.noProject) }
-        var isDir: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: project, isDirectory: &isDir), isDir.boolValue else {
-            return .failure(.projectMissing(project))
-        }
         let command = launch?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         var input: String?
         if !command.isEmpty, !item.prompt.isEmpty {
             let file = promptFile(for: item)
-            do {
-                try FileManager.default.createDirectory(at: file.deletingLastPathComponent(),
-                                                        withIntermediateDirectories: true)
-                try Data((item.prompt + "\n").utf8).write(to: file, options: .atomic)
+            if writePrompt(item.prompt, to: file) {
                 input = BacklogStart.commandLine(command, promptFile: file)
-            } catch {
-                input = nil
             }
         }
         let workspaceID: UUID
@@ -959,16 +982,9 @@ final class BacklogStore: ObservableObject {
         case .failure: return .failure(.createFailed)
         }
         if input == nil { copy(item.prompt) }
-        let wrote = rewrite(item) { text in
-            var text = try BacklogDocument.setField(text, "status", BacklogStatus.doing.rawValue)
-            text = try BacklogDocument.setField(text, "started", Self.minuteString(today))
-            // Started from the map: it's on today's list from now on.
-            if item.node != nil, item.inbox == nil {
-                text = try BacklogDocument.setField(text, "inbox", Self.minuteString(today))
-            }
-            return try BacklogDocument.setField(text, "workspace", workspaceID.uuidString)
+        guard markStarted(item, workspace: workspaceID, today: today, pair: false) else {
+            return .failure(.writeFailed)
         }
-        guard wrote else { return .failure(.writeFailed) }
         if input != nil {
             let name = command.split(separator: " ").first.map(String.init) ?? command
             flash(String(localized: "Started \(name) in the new workspace with the prompt."))
@@ -976,6 +992,87 @@ final class BacklogStore: ObservableObject {
             flash(String(localized: "Prompt copied. Paste it into the new workspace."))
         }
         return .success(workspaceID)
+    }
+
+    /// Pair start (双终端开工): the same as `start` — workspace, 进行中,
+    /// inbox, one slot — but split left/right: the executor (Codex by
+    /// default) on the left waits for its task, the reviewer (the start
+    /// command, Claude by default, with Edit / Write turned off) on the
+    /// right gets a prompt Glint writes: set the finish line, hand the work
+    /// over, check it, close it. Marks the to-do `mode: pair`, since
+    /// `glint todo done` only works on those.
+    func startPair(_ item: BacklogItem, in store: WorkspaceStore, today: Date = Date(),
+                   reviewer: String = BacklogStart.savedCommand(),
+                   executor: String = PairStart.savedExecutorCommand()) -> Result<UUID, StartError> {
+        if let problem = startProblem(item) { return .failure(problem) }
+        guard let project = item.project else { return .failure(.noProject) }
+        let file = PairStart.reviewerPromptFile(for: item, in: directory)
+        let executorLine = PairStart.executorCommand(executor)
+        let reviewerLine = PairStart.reviewerCommandLine(PairStart.reviewerCommand(reviewer), promptFile: file)
+        let workspaceID: UUID
+        switch store.controlCreatePairWorkspace(cwd: project, name: item.workspaceName,
+                                                executorInput: executorLine, reviewerInput: reviewerLine) {
+        case let .success(id): workspaceID = id
+        case .failure: return .failure(.createFailed)
+        }
+        // Written before the run loop turns, so before the shell reads it:
+        // the prompt names the panes, which needs the workspace id.
+        let prompt = PairStart.reviewerPrompt(
+            item: item,
+            executorPane: WorkspaceStore.paneHandle(.init(workspace: workspaceID, pane: PairStart.executorPane)),
+            reviewerPane: WorkspaceStore.paneHandle(.init(workspace: workspaceID, pane: PairStart.reviewerPane)))
+        guard writePrompt(prompt, to: file) else { return .failure(.writeFailed) }
+        guard markStarted(item, workspace: workspaceID, today: today, pair: true) else {
+            return .failure(.writeFailed)
+        }
+        PairRegistry.shared.invalidate()
+        let left = executorLine.split(separator: " ").first.map(String.init) ?? executorLine
+        let right = PairStart.reviewerCommand(reviewer).split(separator: " ").first.map(String.init) ?? "claude"
+        flash(String(localized: "Started \(left) (doing) and \(right) (checking) side by side."))
+        return .success(workspaceID)
+    }
+
+    private func startProblem(_ item: BacklogItem) -> StartError? {
+        guard item.status != .review else { return .needsReview }
+        guard let project = item.project else { return .noProject }
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: project, isDirectory: &isDir), isDir.boolValue else {
+            return .projectMissing(project)
+        }
+        return nil
+    }
+
+    private func writePrompt(_ text: String, to file: URL) -> Bool {
+        do {
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(),
+                                                    withIntermediateDirectories: true)
+            try Data((text + "\n").utf8).write(to: file, options: .atomic)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    private func markStarted(_ item: BacklogItem, workspace: UUID, today: Date, pair: Bool) -> Bool {
+        rewrite(item) { text in
+            var text = try BacklogDocument.setField(text, "status", BacklogStatus.doing.rawValue)
+            text = try BacklogDocument.setField(text, "started", Self.minuteString(today))
+            // Started from the map: it's on today's list from now on.
+            if item.node != nil, item.inbox == nil {
+                text = try BacklogDocument.setField(text, "inbox", Self.minuteString(today))
+            }
+            if pair, !item.isPair {
+                text = try BacklogDocument.setField(text, "mode", BacklogDocument.pairMode)
+            }
+            return try BacklogDocument.setField(text, "workspace", workspace.uuidString)
+        }
+    }
+
+    /// The map card's 确定性任务 switch: `mode: pair` on or off.
+    @discardableResult
+    func setPair(_ item: BacklogItem, _ on: Bool) -> Bool {
+        guard item.isPair != on else { return true }
+        return rewrite(item) { try BacklogDocument.setField($0, "mode", on ? BacklogDocument.pairMode : "") }
     }
 
     /// Where the prompt goes for the start command to read: the agent gets

@@ -316,7 +316,7 @@ private struct MapTodoCard: View {
         loadedPrompt = body
     }
 
-    private func start(_ item: BacklogItem, confirmWaiting: Int? = nil) {
+    private func start(_ item: BacklogItem, confirmWaiting: Int? = nil, pair: Bool = false) {
         if let number = confirmWaiting {
             let alert = NSAlert()
             alert.messageText = String(localized: "#\(number) isn't finished yet")
@@ -325,7 +325,7 @@ private struct MapTodoCard: View {
             alert.addButton(withTitle: String(localized: "Cancel"))
             guard alert.runModal() == .alertFirstButtonReturn else { return }
         }
-        if let id = BacklogActions.requestStart(item, store: store) {
+        if let id = BacklogActions.requestStart(item, store: store, pair: pair) {
             store.revealWorkspaceInMainWindow(id)
         }
     }
@@ -355,15 +355,20 @@ private struct MapTodoCard: View {
                 act { backlog, fresh in
                     guard backlog.approve(fresh, prompt: fresh.prompt),
                           let approved = backlog.item(id: fresh.id) else { return }
-                    start(approved)
+                    start(approved, pair: approved.isPair)
                 }
             }
         case .ready, .waiting:
+            // Left to right: 加入收件箱 · 开工 · 双终端开工. The main one is
+            // the pair start on a deterministic to-do, else the plain start;
+            // neither while the stage before isn't finished.
             inboxButton
             if case let .waiting(number) = phase {
                 TUIButton("Start") { act { start($1, confirmWaiting: number) } }
+                TUIButton("Pair Start") { act { start($1, confirmWaiting: number, pair: true) } }
             } else {
-                TUIButton("Start", primary: true) { act { start($1) } }
+                TUIButton("Start", primary: !item.isPair) { act { start($1) } }
+                TUIButton("Pair Start", primary: item.isPair) { act { start($1, pair: true) } }
             }
         case .doing:
             TUIButton("Done") { act { $0.markDone($1) } }
@@ -371,7 +376,7 @@ private struct MapTodoCard: View {
                 TUIButton("Go to Workspace", primary: true) { store.revealWorkspaceInMainWindow(ws.id) }
             } else {
                 TUIButton(item.workspace == nil ? "Start" : "Reopen Workspace", primary: true) {
-                    act { start($1) }
+                    act { start($1, pair: $1.isPair) }
                 }
             }
         case .reported:
@@ -446,12 +451,16 @@ private struct MapTodoCard: View {
                 .textSelection(.enabled)
             placement
             dates
+            pairSwitch
             TUIRule()
-            if !item.summary.isEmpty || !item.original.isEmpty || !editable {
+            if !item.summary.isEmpty || !item.criteria.isEmpty || !item.original.isEmpty || !editable {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 8) {
                         if !item.summary.isEmpty {
                             section("Stage Summary", item.summary)
+                        }
+                        if !item.criteria.isEmpty {
+                            section("Acceptance Criteria", item.criteria)
                         }
                         if !item.original.isEmpty, item.original != MapControl.splitFooter(item.prompt).body || !editable {
                             section("What I Said", item.original)
@@ -512,6 +521,25 @@ private struct MapTodoCard: View {
             }
         }
         .lineLimit(1)
+    }
+
+    /// `mode: pair` on or off. Fixed once the work has started: the
+    /// reviewer's right to close it hangs on it.
+    @ViewBuilder
+    private var pairSwitch: some View {
+        let item = todo.item
+        let canChange = editable && item.status != .doing
+        if canChange || item.isPair {
+            Button {
+                act { backlog, fresh in backlog.setPair(fresh, !fresh.isPair) }
+            } label: {
+                (Text(verbatim: item.isPair ? "[x] " : "[ ] ") + Text("Deterministic: Codex does it, Claude checks it"))
+                    .foregroundStyle(item.isPair ? TUIStyle.fg : TUIStyle.dim)
+            }
+            .buttonStyle(.plain)
+            .disabled(!canChange)
+            .help(Text("Clear finish line, nothing for you to decide. Pair Start lets Claude check the work and mark it done."))
+        }
     }
 
     private var dates: some View {

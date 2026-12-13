@@ -280,4 +280,69 @@ final class MapControlTests: XCTestCase {
         XCTAssertThrowsError(try control.handle(command: "todo-prompt", request: ["text": "x"]))
         XCTAssertThrowsError(try control.handle(command: "todo-add", request: ["title": "x", "cwd": repo.path]))
     }
+    // MARK: Pair start (双终端开工)
+
+    private func writeTodo(_ number: Int, status: String, extra: String) throws -> URL {
+        let backlog = control.backlogDirectory
+        let url = backlog.appendingPathComponent(String(format: "%03d", number) + "-woaideyu-事情.md")
+        try todo(number, status: status, node: "词汇与词典/刷高频词", extra: extra)
+            .write(to: url, atomically: true, encoding: .utf8)
+        return url
+    }
+
+    func testTodoDoneOnlyClosesAPairTodoInProgressWithItsSummary() throws {
+        _ = try writeTodo(40, status: "进行中", extra: "after: 31")
+        _ = try writeTodo(41, status: "待办", extra: "mode: pair")
+        _ = try writeTodo(42, status: "进行中", extra: "mode: pair")
+        _ = try writeTodo(43, status: "待办", extra: "after: 42")
+
+        for number in [40, 41] {
+            XCTAssertThrowsError(try control.handle(command: "todo-done", request: ["number": number]),
+                                 "#\(number) is not a pair to-do in progress")
+        }
+        XCTAssertThrowsError(try control.handle(command: "todo-done", request: ["number": 42])) { error in
+            XCTAssertTrue(((error as? MapControl.Failure)?.message ?? "").contains("glint todo report 42"))
+        }
+        XCTAssertEqual(try item(40).status, .doing)
+        XCTAssertEqual(try item(41).status, .todo)
+
+        _ = try control.handle(command: "todo-report", request: ["number": 42, "text": "做成了拼写页"])
+        let message = try control.handle(command: "todo-done", request: ["number": 42])
+        XCTAssertTrue(message.contains("#43"), message)
+        let closed = try item(42)
+        XCTAssertEqual(closed.status, .done)
+        XCTAssertEqual(closed.closedBy, "claude")
+        XCTAssertEqual(closed.closed, BacklogStore.minuteString(Date(timeIntervalSince1970: 1_797_000_000)))
+        XCTAssertEqual(closed.url.deletingLastPathComponent().lastPathComponent, "done")
+        XCTAssertEqual(RecapEntry(closed)?.closedBy, "claude")
+        // Closed now: a second call is refused like any closed to-do.
+        XCTAssertThrowsError(try control.handle(command: "todo-done", request: ["number": 42]))
+    }
+
+    func testCriteriaSitAboveTheHandoffPrompt() throws {
+        let url = try writeTodo(44, status: "进行中", extra: "mode: pair")
+        _ = try control.handle(command: "todo-report", request: ["number": 44, "text": "小结"])
+        _ = try control.handle(command: "todo-criteria", request: ["number": 44, "text": "- 编译通过\n- 测试全过"])
+        _ = try control.handle(command: "todo-criteria", request: ["number": 44, "text": "- 编译通过"])
+        let text = try String(contentsOf: url, encoding: .utf8)
+        XCTAssertEqual(text.components(separatedBy: "## 验收标准").count, 2, text)
+        let criteria = try XCTUnwrap(text.range(of: "## 验收标准")).lowerBound
+        let prompt = try XCTUnwrap(text.range(of: "## 交接提示词")).lowerBound
+        XCTAssertLessThan(criteria, prompt, "the handoff prompt has to stay last")
+        let parsed = try item(44)
+        XCTAssertEqual(parsed.criteria, "- 编译通过")
+        XCTAssertEqual(parsed.summary, "小结")
+        XCTAssertEqual(parsed.prompt, "提示词 44")
+        XCTAssertThrowsError(try control.handle(command: "todo-criteria", request: ["number": 44, "text": " "]))
+    }
+
+    func testAddCanMarkATodoDeterministic() throws {
+        let message = try control.handle(command: "todo-add", request: [
+            "title": "拼写页", "cwd": repo.path, "node": "刷高频词", "text": "提示词", "pair": true,
+        ])
+        XCTAssertTrue(message.contains("mode: pair"), message)
+        XCTAssertTrue(try item(32).isPair)
+        _ = try add("普通的")
+        XCTAssertFalse(try item(33).isPair)
+    }
 }

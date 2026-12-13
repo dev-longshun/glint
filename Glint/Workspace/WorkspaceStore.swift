@@ -733,8 +733,16 @@ final class WorkspaceStore: ObservableObject {
     /// Non-persistent.
     var paneAgentState: [WorkspacePaneKey: PaneAgentState] {
         get { activity.paneAgentState }
-        set { activity.paneAgentState = newValue }
+        set {
+            let old = activity.paneAgentState
+            activity.paneAgentState = newValue
+            // Fork: pair start — tell the reviewer when the executor stops.
+            pairStatusesChanged(from: old, to: newValue)
+        }
     }
+    /// Fork: pair start. "The executor stopped" lines waiting for the
+    /// reviewer pane to finish its own turn, keyed by the reviewer pane.
+    private var pendingPairNotices: [WorkspacePaneKey: String] = [:]
     /// Agent panes released by idle hibernation, waiting to resume when shown.
     /// Drives the sidebar's "Hibernated" badge. Non-persistent.
     var hibernatedAgentPanes: Set<WorkspacePaneKey> {
@@ -2344,6 +2352,9 @@ final class WorkspaceStore: ObservableObject {
               !view.isTakenOffline,
               // Fork: the phone may still answer this pane from Telegram.
               !ConfirmationRelay.shared.hasLivePush(pane: Self.paneHandle(key)),
+              // Fork: a pair start's two agents wait on each other; asleep,
+              // neither the hand-over nor the "executor stopped" line lands.
+              !PairRegistry.shared.isActive(key.workspace),
               let state = paneAgentState[key],
               AgentHibernationPolicy.isHibernatable(state.status),
               let wsIdx = workspaces.firstIndex(where: { $0.id == key.workspace }),
@@ -3687,6 +3698,74 @@ final class WorkspaceStore: ObservableObject {
         let wsID = appendFolderWorkspace(directory, initialInput: initialInput)
         if !trimmed.isEmpty { renameWorkspace(wsID, to: trimmed) }
         return .success((wsID, "\(wsID.uuidString):0"))
+    }
+
+    /// Fork: pair start (双终端开工). A new workspace split left / right:
+    /// the executor command in the left pane (`PairStart.executorPane`),
+    /// the reviewer in the right (`PairStart.reviewerPane`), which gets the
+    /// keyboard. Same folder and naming as `controlCreateWorkspace`.
+    func controlCreatePairWorkspace(cwd: String, name: String?, executorInput: String,
+                                    reviewerInput: String) -> Result<UUID, WorkspaceControlError> {
+        let created = controlCreateWorkspace(cwd: cwd, name: name, initialInput: executorInput)
+        guard case let .success(made) = created else {
+            if case let .failure(error) = created { return .failure(error) }
+            return .failure(.badRequest)
+        }
+        let id = made.workspace
+        guard let i = workspaces.firstIndex(where: { $0.id == id }),
+              let t = workspaces[i].selectedTabIndex else { return .failure(.badRequest) }
+        let left = PairStart.executorPane, right = PairStart.reviewerPane
+        let cwd = workspaces[i].panes[left]?.workingDirectory
+        workspaces[i].panes[right] = Pane(id: right, title: "zsh", workingDirectory: cwd)
+        workspaces[i].nextPaneSeq = max(workspaces[i].nextPaneSeq, right.value + 1)
+        workspaces[i].tabs[t].root = .split(direction: .horizontal, ratio: 0.5, a: .leaf(left), b: .leaf(right))
+        workspaces[i].tabs[t].focusedPane = right
+        queueInitialInput(reviewerInput, workspace: id, pane: right)
+        syncSurfaceVisibility()
+        return .success(id)
+    }
+
+    /// Fork: pair start. Called on every agent status write. When the left
+    /// pane of a running pair stops working, queue a line for the right
+    /// pane; deliver queued lines to reviewers whose turn is over.
+    private func pairStatusesChanged(from old: [WorkspacePaneKey: PaneAgentState],
+                                     to new: [WorkspacePaneKey: PaneAgentState]) {
+        var stopped: [WorkspacePaneKey] = []
+        for (key, state) in new where key.pane == PairStart.executorPane
+            && PairStart.executorStopped(from: old[key]?.status, to: state.status) {
+            stopped.append(key)
+        }
+        guard !stopped.isEmpty || !pendingPairNotices.isEmpty else { return }
+        let changed = new.contains { old[$0.key]?.status != $0.value.status }
+        guard !stopped.isEmpty || changed else { return }
+        // Off the setter: delivery types into a terminal, and the status
+        // write that got us here may be part of a bigger update.
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            let active = stopped.isEmpty ? [] : PairRegistry.shared.activeWorkspaces()
+            for key in stopped where active.contains(key.workspace) {
+                let reviewer = WorkspacePaneKey(workspace: key.workspace, pane: PairStart.reviewerPane)
+                guard self.paneExists(reviewer) else { continue }
+                NSLog("[glint] pair: executor %@ stopped, telling reviewer", Self.paneHandle(key))
+                self.pendingPairNotices[reviewer] = PairStart.stoppedNotice(executorPane: Self.paneHandle(key))
+            }
+            self.deliverPairNotices()
+        }
+    }
+
+    private func deliverPairNotices() {
+        for (key, text) in pendingPairNotices {
+            guard paneExists(key) else { pendingPairNotices[key] = nil; continue }
+            guard PairStart.reviewerCanTakeNotice(paneAgentState[key]?.status),
+                  let view = surfaceViews[key], view.hasLiveSurface else { continue }
+            pendingPairNotices[key] = nil
+            view.injectText(text)
+            // Same pause as `deliverConfirmation`: let the TUI take the paste
+            // before Return.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak view] in
+                view?.injectKey(.special(keycode: 36))
+            }
+        }
     }
 
     // MARK: - Folder shelf (fork)

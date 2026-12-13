@@ -349,6 +349,7 @@ struct RecapRow: View {
                     agentSeconds > 0 ? Text("agent \(Recap.duration(agentSeconds))") : nil,
                     spanText,
                     entry.closedTime.map { Text(verbatim: $0) },
+                    entry.closedBy == "claude" ? Text("Checked by Claude") : nil,
                 ])
                 if expanded { details }
             }

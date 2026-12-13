@@ -7,6 +7,7 @@ struct AssistantCard: View {
     @EnvironmentObject var store: WorkspaceStore
     @ObservedObject private var backlog = BacklogStore.shared
     @AppStorage(BacklogStart.commandKey) private var startCommand = BacklogStart.defaultCommand
+    @AppStorage(PairStart.executorCommandKey) private var executorCommand = PairStart.defaultExecutorCommand
 
     var body: some View {
         SettingsCard("Assistant",
@@ -46,8 +47,16 @@ struct AssistantCard: View {
             }
             SettingsDivider()
             SettingsRow("Command for Start",
-                        subtitle: "Starting a to-do opens a workspace and runs this with the prompt as the first message, e.g. claude, cc, codex. Leave empty to copy the prompt instead.") {
+                        subtitle: "Starting a to-do opens a workspace and runs this with the prompt as the first message, e.g. claude, cc, codex. Leave empty to copy the prompt instead. Pair Start runs it in the right pane as the reviewer, with Edit and Write turned off.") {
                 TextField("", text: $startCommand, prompt: Text("Copy only"))
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(.body, design: .monospaced))
+                    .frame(width: 160)
+            }
+            SettingsDivider()
+            SettingsRow("Executor for Pair Start",
+                        subtitle: "Pair Start runs this in the left pane to do the work, e.g. codex, cx. Glint adds --no-daemon for Codex, or it can't see Codex stop.") {
+                TextField("", text: $executorCommand, prompt: Text(verbatim: PairStart.defaultExecutorCommand))
                     .textFieldStyle(.roundedBorder)
                     .font(.system(.body, design: .monospaced))
                     .frame(width: 160)

@@ -18,7 +18,8 @@ struct MapControl {
         init(_ message: String) { self.message = message }
     }
 
-    static let commands: Set<String> = ["map-show", "todo-show", "todo-add", "todo-prompt", "todo-report"]
+    static let commands: Set<String> = ["map-show", "todo-show", "todo-add", "todo-prompt", "todo-report",
+                                        "todo-criteria", "todo-done"]
 
     /// The line `todo add` puts under a prompt so the agent that picks it
     /// up knows the map exists.
@@ -57,11 +58,16 @@ struct MapControl {
                                    after: number("after"), before: number("before"),
                                    said: string("said") ?? "", note: string("note") ?? "",
                                    prompt: string("text") ?? "",
-                                   inbox: request["inbox"] as? Bool ?? false))
+                                   inbox: request["inbox"] as? Bool ?? false,
+                                   pair: request["pair"] as? Bool ?? false))
         case "todo-prompt":
             return try setPrompt(required("number"), string("text") ?? "")
         case "todo-report":
             return try report(required("number"), string("text") ?? "")
+        case "todo-criteria":
+            return try setCriteria(required("number"), string("text") ?? "")
+        case "todo-done":
+            return try closeAsReviewer(required("number"))
         default:
             throw Failure("Unknown command / 未知命令: \(command)")
         }
@@ -264,6 +270,9 @@ struct MapControl {
         /// Also put it in the to-do panel's inbox. Without it a to-do on
         /// the map stays on the map until the user moves it.
         var inbox = false
+        /// `mode: pair`: a deterministic to-do that can be started on two
+        /// terminals and closed by its reviewer.
+        var pair = false
     }
 
     /// A new to-do, waiting for review. With `node` it lands on the map;
@@ -354,7 +363,8 @@ struct MapControl {
             let document = BacklogDocument.newMappedDocument(
                 number: number, title: title, project: directory, created: BacklogStore.dayString(now()),
                 node: node, after: follows, said: new.said, note: new.note, prompt: prompt,
-                status: new.status, inbox: new.inbox ? BacklogStore.minuteString(now()) : nil)
+                status: new.status, inbox: new.inbox ? BacklogStore.minuteString(now()) : nil,
+                pair: new.pair)
             do {
                 try Data(document.utf8).write(to: url, options: .withoutOverwriting)
             } catch CocoaError.fileWriteFileExists {
@@ -373,6 +383,7 @@ struct MapControl {
                 ? "已记为 #\(number)（待审核，等用户在 Glint 里通过）：\(url.path)"
                 : "已记为 #\(number)（\(new.status.rawValue)）：\(url.path)"
             if let node { message += "\n挂在：\(node)" + (pendingFeature == nil ? "" : "（新功能，已加进项目文件）") }
+            if new.pair { message += "\n标为确定性任务（mode: pair），可以双终端开工" }
             if let follows { message += "\n接着 #\(follows) 做" }
             if let pushed { message += "\n#\(pushed.number ?? 0) 改成接着 #\(number) 做" }
             if node != nil {
@@ -439,7 +450,57 @@ struct MapControl {
             let text = try BacklogDocument.replaceSummary(text, with: summary)
             return try BacklogDocument.setField(text, "reported", stamp)
         }
+        if item.isPair, item.status == .doing {
+            return "#\(number) 的阶段小结已写入（待验收）。你是双终端的验收者的话：验收标准都过了，重写下一阶段的提示词后 glint todo done \(number)；要交给用户的，到这里停下。"
+        }
         return "#\(number) 已标为待验收，阶段小结已写入。提醒用户：在 Glint 里验收后点「完成」，下一阶段才会变成可开工。"
+    }
+
+    /// The 验收标准 section: how the reviewer of a pair start will judge
+    /// the work. Kept above the handoff prompt, which has to stay last.
+    func setCriteria(_ number: Int, _ criteria: String) throws -> String {
+        let criteria = criteria.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !criteria.isEmpty else {
+            throw Failure("The criteria are empty; pass them with --file or stdin / 验收标准是空的，用 --file 或标准输入给出")
+        }
+        let item = try item(number, openOnly: true)
+        try rewrite(item.url) { try BacklogDocument.replaceCriteria($0, with: criteria) }
+        return "已写入 #\(number) 的验收标准：\(item.url.path)"
+    }
+
+    /// `glint todo done`: only the reviewer of a pair start may close a
+    /// to-do, and only a `mode: pair` one in progress that already has its
+    /// 阶段小结. Everything else is still the user's to close.
+    func closeAsReviewer(_ number: Int) throws -> String {
+        let item = try item(number, openOnly: true)
+        guard item.isPair else {
+            throw Failure("#\(number) is not a pair to-do / #\(number) 不是确定性任务（没有 mode: pair），"
+                + "只有用户能在 Glint 里标完成。glint todo done 只给双终端开工的验收者用")
+        }
+        guard item.status == .doing else {
+            throw Failure("#\(number) is not in progress / #\(number) 不在进行中（\(item.status.rawValue)），"
+                + "glint todo done 只能关正在双终端开工的那一条")
+        }
+        guard item.reported != nil, !item.summary.isEmpty else {
+            throw Failure("Write the stage summary first / 先用 glint todo report \(number) 写阶段小结，再标完成")
+        }
+        let stamp = BacklogStore.minuteString(now())
+        try rewrite(item.url) { text in
+            var text = try BacklogDocument.setField(text, "status", BacklogStatus.done.rawValue)
+            text = try BacklogDocument.setField(text, "closed", stamp)
+            return try BacklogDocument.setField(text, "closed_by", "claude")
+        }
+        do {
+            try BacklogStore.move(item.url, into: doneDirectory)
+        } catch {
+            throw Failure("Marked done but couldn't move it into done/ / 已标完成，但没能移到 done/：\(item.url.path)")
+        }
+        var message = "#\(number) 已标完成（Claude 验收），移到了 done/。"
+        let next = items().filter { $0.after == number && !$0.status.isClosed }.compactMap(\.number)
+        if !next.isEmpty {
+            message += "下一阶段 " + next.map { "#\($0)" }.joined(separator: "、") + " 现在可开工，不要替用户开工。"
+        }
+        return message
     }
 }
 

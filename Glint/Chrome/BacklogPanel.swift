@@ -412,7 +412,10 @@ struct BacklogRow: View {
                 backlog.markDone(item)
             }
         case .todo:
-            TUIButton("Start", primary: true) { BacklogActions.requestStart(item, store: store) }
+            TUIButton("Start", primary: !item.isPair) { BacklogActions.requestStart(item, store: store) }
+            TUIButton("Pair Start", primary: item.isPair) {
+                BacklogActions.requestStart(item, store: store, pair: true)
+            }
         case .parked:
             TUIButton("Unpark", primary: true) { backlog.setStatus(item, .todo) }
         case .done, .dropped:
@@ -442,6 +445,7 @@ struct BacklogRow: View {
             Divider()
         case .todo:
             Button("Start") { BacklogActions.requestStart(item, store: store) }
+            Button("Pair Start") { BacklogActions.requestStart(item, store: store, pair: true) }
             if inQuadrant { Button("Done") { backlog.markDone(item) } }
             Divider()
         case .review, .parked, .done, .dropped:
@@ -711,7 +715,7 @@ enum BacklogActions {
 
     /// Returns the new workspace, nil when it didn't start.
     @discardableResult
-    static func requestStart(_ item: BacklogItem, store: WorkspaceStore) -> UUID? {
+    static func requestStart(_ item: BacklogItem, store: WorkspaceStore, pair: Bool = false) -> UUID? {
         let backlog = BacklogStore.shared
         guard let fresh = backlog.item(id: item.id) else { return nil }
         if fresh.status == .review {
@@ -720,7 +724,7 @@ enum BacklogActions {
         }
         // Already counted when it's the one in progress being given a workspace.
         if fresh.status != .doing, !confirmCapacity(for: fresh) { return nil }
-        switch backlog.start(fresh, in: store) {
+        switch pair ? backlog.startPair(fresh, in: store) : backlog.start(fresh, in: store) {
         case let .success(id):
             return id
         case let .failure(error):
