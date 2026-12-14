@@ -373,10 +373,12 @@ private struct MapTodoCard: View {
                 }
             }
         case .doing:
-            TUIButton("Done") { act { $0.markDone($1) } }
             if let ws = workspace {
                 TUIButton("Go to Workspace", primary: true) { store.revealWorkspaceInMainWindow(ws.id) }
+                TUIButton("Done") { act { $0.markDone($1) } }
+                TUIButton("Done and Close") { act { $0.markDoneAndCloseWorkspace($1, in: store) } }
             } else {
+                TUIButton("Done") { act { $0.markDone($1) } }
                 TUIButton(item.workspace == nil ? "Start" : "Reopen Workspace", primary: true) {
                     act { start($1, kind: StartKind.primary(for: $1)) }
                 }
@@ -384,6 +386,9 @@ private struct MapTodoCard: View {
         case .reported:
             TUIButton("Send Back") { act { $0.setStatus($1, $1.status) } }
             TUIButton("Done", primary: true) { act { $0.markDone($1) } }
+            if item.status == .doing, workspace != nil {
+                TUIButton("Done and Close") { act { $0.markDoneAndCloseWorkspace($1, in: store) } }
+            }
         case .parked:
             TUIButton("Unpark", primary: true) { act { $0.setStatus($1, .todo) } }
         case .done, .dropped:

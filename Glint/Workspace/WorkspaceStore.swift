@@ -4441,14 +4441,14 @@ final class WorkspaceStore: ObservableObject {
     /// already ran a stricter, destructive confirm (e.g. worktree removal, which
     /// deletes files on disk) so a second cancelable modal can't leave an
     /// orphaned workspace whose files are already gone.
-    func deleteWorkspace(_ id: UUID, confirm: Bool = true) {
-        guard let idx = workspaces.firstIndex(where: { $0.id == id }) else { return }
+    func deleteWorkspace(_ id: UUID, confirm: Bool = true, beforeDeleting: () -> Bool = { true }) {
+        guard let workspace = workspaces.first(where: { $0.id == id }) else { return }
 
-        let busyPanes = workspaces[idx].panes.keys
+        let busyPanes = workspace.panes.keys
             .filter { paneNeedsCloseConfirmation(WorkspacePaneKey(workspace: id, pane: $0)) }
         if confirm, !busyPanes.isEmpty,
            !Self.confirmDestruction(
-               message: String(format: String(localized: "Delete “%@”?"), workspaces[idx].displayName),
+               message: String(format: String(localized: "Delete “%@”?"), workspace.displayName),
                informative: String(format: String(localized: "%d of its panes still have something running; everything in this workspace will be terminated."), busyPanes.count),
                confirmTitle: String(localized: "Delete Workspace"),
                suppressionKey: "glint.suppressDeleteWorkspaceConfirm"
@@ -4456,6 +4456,7 @@ final class WorkspaceStore: ObservableObject {
             return
         }
 
+        guard let idx = workspaces.firstIndex(where: { $0.id == id }), beforeDeleting() else { return }
         noteShelfUse(id)   // fork: still findable from the Folders panel
 
         // Drop every surface tied to this workspace (their ghostty surfaces

@@ -319,6 +319,44 @@ final class BacklogTests: XCTestCase {
         XCTAssertTrue(moved.contains("status: 完成"))
     }
 
+    func testDoneAndCloseRemovesBothPanesOfTheLinkedWorkspace() throws {
+        let dir = try directory()
+        let store = WorkspaceStore(activity: PaneActivityStore())
+        let other = Workspace.fresh(name: "Keep Open", accentHex: "5E5CE6", symbol: "1")
+        store.workspaces = [other]
+        let id = try store.controlCreatePairWorkspace(cwd: dir.path, name: "Pair", logInput: "", reviewerInput: "").get()
+        let linked = try XCTUnwrap(store.workspaces.first { $0.id == id })
+        XCTAssertEqual(Set(linked.panes.keys), [PairStart.logPane, PairStart.reviewerPane])
+        let text = try BacklogDocument.setField(mapped(20, status: "进行中"), "workspace", id.uuidString)
+        try Data(text.utf8).write(to: dir.appendingPathComponent("020-pair.md"))
+        let backlog = BacklogStore(directory: dir)
+        backlog.reload()
+
+        backlog.markDoneAndCloseWorkspace(try XCTUnwrap(backlog.item(id: "020-pair.md")), in: store)
+
+        XCTAssertTrue(backlog.items.isEmpty)
+        XCTAssertEqual(store.workspaces.map(\.id), [other.id])
+        let done = try String(contentsOf: dir.appendingPathComponent("done/020-pair.md"), encoding: .utf8)
+        XCTAssertTrue(done.contains("status: 完成"))
+    }
+
+    func testDoneAndCloseKeepsWorkspaceWhenCompletionFails() throws {
+        let dir = try directory()
+        let url = dir.appendingPathComponent("020-planned.md")
+        try Data(mapped(20, status: "待办").utf8).write(to: url)
+        let backlog = BacklogStore(directory: dir)
+        backlog.reload()
+        let store = WorkspaceStore(activity: PaneActivityStore())
+        let item = try XCTUnwrap(backlog.item(id: "020-planned.md"))
+        let id = try backlog.start(item, in: store, launch: "", copy: { _ in }).get()
+        let started = try XCTUnwrap(backlog.item(id: item.id))
+        try FileManager.default.removeItem(at: url)
+
+        backlog.markDoneAndCloseWorkspace(started, in: store)
+
+        XCTAssertTrue(store.workspaces.contains { $0.id == id })
+    }
+
     func testAddWritesATodoInTheUsersOwnWordsWithTheNextNumber() throws {
         let dir = try directory()
         let done = dir.appendingPathComponent("done", isDirectory: true)

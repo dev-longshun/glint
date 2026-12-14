@@ -8628,6 +8628,17 @@
         }
       }
     },
+    "Done and Close": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "完成并关闭"
+          }
+        }
+      }
+    },
     "Unreadable": {
       "extractionState": "manual",
       "localizations": {

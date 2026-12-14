@@ -402,14 +402,20 @@ struct BacklogRow: View {
             }
         case .doing:
             if let ws = workspace {
-                TUIButton("Go to Workspace") { store.selectWorkspace(ws.id) }
-            } else if item.workspace != nil {
-                TUIButton("Back to To Do") { backlog.setStatus(item, .todo) }
+                Group {
+                    TUIButton("Go to Workspace") { store.selectWorkspace(ws.id) }
+                    TUIButton("Done") { backlog.markDone(item) }
+                    TUIButton("Done and Close") { backlog.markDoneAndCloseWorkspace(item, in: store) }
+                }
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
             } else {
-                TUIButton("Start") { BacklogActions.requestStart(item, store: store, kind: StartKind.primary(for: item)) }
-            }
-            TUIButton("Done", primary: item.workspace != nil && workspace == nil) {
-                backlog.markDone(item)
+                if item.workspace != nil {
+                    TUIButton("Back to To Do") { backlog.setStatus(item, .todo) }
+                } else {
+                    TUIButton("Start") { BacklogActions.requestStart(item, store: store, kind: StartKind.primary(for: item)) }
+                }
+                TUIButton("Done", primary: item.workspace != nil) { backlog.markDone(item) }
             }
         case .todo:
             // CX 开工 · CC 开工 · 双终端开工; the main one is the pair start

@@ -815,6 +815,12 @@ final class BacklogStore: ObservableObject {
     @discardableResult
     func markDone(_ item: BacklogItem) -> Bool { close(item, as: .done) }
 
+    func markDoneAndCloseWorkspace(_ item: BacklogItem, in store: WorkspaceStore) {
+        guard item.status == .doing, let id = item.workspace,
+              store.workspaces.contains(where: { $0.id == id && !$0.archived }) else { return }
+        store.deleteWorkspace(id) { markDone(item) }
+    }
+
     /// 完成 or 放弃: set the status and the `closed` time, then move the
     /// file into done/.
     @discardableResult
