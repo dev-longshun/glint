@@ -137,7 +137,9 @@ git merge upstream/main --no-commit --no-ff
 - 生成 commit / merge 信息前，必须读 `.claude/skills/protocol-dev/references/commit-guide.md`；合并分支前必须读 `merge-guide.md`，合并一律 `--no-commit --no-ff`。**同步 `upstream` 时额外遵守「二开与上游同步」**。
 - 普通开发只走 `protocol-dev` 这一个主工作流，用户点名的专项 skill 可以叠加。
 - 先给方案；用户回复「执行 / 开始开发 / 改吧 / 做吧」后直接实现并验证，不再插入规格文档、计划文档、TDD、代码审查等关卡。
-- 未经用户要求，不创建设计文档，不 `git commit`。
+- 未经用户要求，不创建设计文档。
+- 已完成并验证通过的代码改动默认提交，提交后不自动推送。不同会话的改动分开提交；同一文件混有多项改动时按差异块暂存。未完成或归属不明的改动先保留，不混入当前提交。
+- 发版前检查 `git status --short --branch`、暂存区、未暂存差异和未跟踪文件，并核对待发布的提交。确认所有应随版本发布的改动都已分别提交，工作区只剩明确无需发布的本地改动。有无法归类或可能漏发的改动，先向用户确认，再推送或打 tag。
 - 同一规则多处出现时，以更具体、离当前任务更近的文件为准。需要背景时看名字含「协议 / protocol / 规范」的文档、`README.md`、`project.yml`；涉及可见文案 / 发版时看 `protocol-dev/references/localization-guide.md`、`release-guide.md`（含 `ReleaseNotes.swift` 规则）。
 
 ## 红线
