@@ -116,7 +116,7 @@ Swift 源文件落在 `Glint/` 下时，方案里说明是否需要 `xcodegen ge
 - 版本发布 → `references/release-guide.md`（含 `ReleaseNotes.swift` 规则）
   - 流程：查找最新 tag / 版本号 → 生成技术更新日志 + 面向用户的 `ReleaseNotes` 草稿 → 展示结果，等待用户确认后再改 `ReleaseNotes.swift` / 打 tag
 - 可见文案 / 本地化 → `references/localization-guide.md`
-- 同步上游 `upstream` → 先读 `AGENTS.md`「二开与上游同步」，再按 merge-guide
+- 同步上游 `upstream` → 先读 `AGENTS.md`「二开与上游同步」和 `references/fork-changes.md` 全文，再按 merge-guide
 
 ## 踩过的坑
 
