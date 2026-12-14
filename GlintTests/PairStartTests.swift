@@ -47,7 +47,8 @@ final class PairStartTests: XCTestCase {
         for needle in ["#165", "glint todo show 165", #"glint map --feature "拼写背词""#,
                        "glint todo criteria 165", "glint pair run 165 --file -", "run_in_background",
                        "/tmp/runs/165.log", "git commit", "不推送",
-                       "glint todo report 165", "glint todo prompt", "glint todo done 165", "三轮"] {
+                       "glint todo report 165", "glint todo prompt", "glint todo done 165", "三轮",
+                       "只调查、不改代码", "git diff --stat", "tail -n 30"] {
             XCTAssertTrue(prompt.contains(needle), needle)
         }
         XCTAssertFalse(prompt.contains("glint pane send"), "Codex isn't driven by typing into a pane any more")

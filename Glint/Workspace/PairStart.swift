@@ -64,7 +64,7 @@ enum PairStart {
         let nextStage = feature.map { "glint map --feature \"\($0)\" 找到下一阶段的编号，" } ?? "有下一阶段的话，"
         let body = """
         按顺序做：
-        1. 看清任务：glint todo show \(number)\(mapLine)。需要的话自己读代码，弄清楚该改哪里。
+        1. 看清任务：glint todo show \(number)\(mapLine)。不要自己翻代码找该改哪里：任务说明不够你定标准时，先派 Codex 只调查、不改代码（用第 3 步的命令），让它回报该改哪些文件、打算怎么改、有什么风险，看过再定标准、派正式的活。
         2. 定「怎么算做完」：要跑的编译命令、要跑哪些测试、哪些行为要对，写成能逐条核对的清单，写进待办的「验收标准」一节：
              glint todo criteria \(number) --file - <<'EOF'
              ……
@@ -73,9 +73,9 @@ enum PairStart {
              glint pair run \(number) --file - <<'EOF'
              （任务说明：要做什么、为什么、验收标准、相关文件和注意事项）
              EOF
-           Codex 在项目目录里直接改代码，不会停下来等批准。告诉它：只做这一条；不提交 git、不改 ~/.glint 下的待办文件。
-           命令结束时会打印 Codex 的最终答复；要看过程：tail -n 200 \(logFile.path)
-        4. 验收：自己跑 git status、git diff、编译、测试，逐条核对验收标准。Codex 说做完了不算数，以你跑出来的结果为准。
+           Codex 在项目目录里直接改代码，不会停下来等批准。告诉它：只做这一条；不提交 git、不改 ~/.glint 下的待办文件；做完自己跑编译和测试，在最终答复里写清跑了哪些命令、结果、失败的报错原文。构建依赖、发包、跑很久的测试这类活也交给它。
+           命令结束时会打印 Codex 的最终答复；要看过程：tail -n 50 \(logFile.path)
+        4. 验收：自己跑 git status、git diff、编译、测试，逐条核对验收标准。Codex 说做完了不算数，以你跑出来的结果为准。先 git status --short && git diff --stat 看范围，只对关键文件看完整 diff；编译和测试的输出只留结尾和报错行（如 2>&1 | tail -n 30）；几项检查尽量合成一条命令。
         5. 不合格：把具体问题（哪条没过、报错原文、该看哪个文件）再用 glint pair run \(number) --file - 发回去。第二轮起会接着同一个 Codex 会话，它记得前面做过什么。回到第 4 步。
         6. 合格：
            a. 提交：先看项目的提交规范（CLAUDE.md / AGENTS.md 里提到的 commit 规范或指南），按它写提交信息。只 git add 这条任务改动的文件，git diff --cached --stat 核对后再 git commit。工作区里有分不清是不是这次改的文件时，不要提交，在小结里写明。不推送。
@@ -89,6 +89,7 @@ enum PairStart {
         - 不推送、不部署、不改 git 历史（不 reset、不 rebase、不 force）。
         - glint todo done 只给双终端的负责人用，只能关这一条。
         - 命令报外部控制（External control）没开时，告诉用户去 Glint 设置 → 终端 → 外部控制里打开，不要绕过去直接改文件。
+        - 省 Claude 额度：读进来的每段输出之后每一步都要重读。别把整份日志、整个文件、完整构建输出读进来，看 Codex 的过程用 tail -n 50。
         - 更多规矩：glint todo help。
         """
         return (head + [""] + [body]).joined(separator: "\n")
