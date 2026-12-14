@@ -1,7 +1,3 @@
-# 任务档案目录
+# 任务档案
 
-每个大任务一份 `<slug>.md`，由 `task-dossier` skill 维护：开工时建档并规划阶段，每次会话末更新进度台账，换会话时据此续接。
-
-- 命名：`<任务slug>.md`（如 `user-auth.md`、`data-migration.md`）
-- 模板见 `.claude/skills/task-dossier/SKILL.md`
-- 进度单一真源：本目录活档案 → git commit
+跨会话任务按 `task-dossier` 维护一份 `<slug>.md`，记录目标、验收、进度和下一步。模板见 [task-dossier](../../.claude/skills/task-dossier/SKILL.md)。

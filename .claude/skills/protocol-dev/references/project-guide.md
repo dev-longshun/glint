@@ -2,9 +2,9 @@
 
 > 本文件是项目件：只写本项目特有的做法，模板同步时不会覆盖。protocol-dev 的通用规则与本文件冲突时，以本文件为准。
 
-## 授权与方案要求
+## 可见文案
 
-- **可见文案检查**：若涉及面向用户的字符串，方案里必须规划 `en` + `zh-Hans` 本地化，执行前先读 `references/localization-guide.md`。
+- **可见文案检查**：若涉及面向用户的字符串，同步维护 `en` + `zh-Hans` 本地化，执行前先读 `references/localization-guide.md`。
 
 ## 运行环境与版本底线
 
@@ -21,6 +21,8 @@
 - 渐进式增强：macOS 14 用户必须能使用核心能力（工作区、分屏终端、Agent 状态、Git 审阅、更新）；高版本专属功能可仅在 macOS 15+ 可用，但需明确告知、说明低版本降级（隐藏入口 / 简化实现）、评估价值 vs 覆盖率。
 
 ## 构建与验证
+
+- 全量验证：macOS 按下方步骤构建 Debug，跑 `scripts/verify-ghostty-resources.sh build/Build/Products/Debug/Glint.app`、`python3 scripts/test-cli.py build/Build/Products/Debug/Glint.app/Contents/Helpers/glint`、完整 `GlintTests` 及 CI 的 `node --test scripts/test-web-remote-*.mjs`、`node --test scripts/test-git-review.mjs scripts/test-persistence-recovery.mjs`；涉及 Windows 时另在 `windows/` 跑 `pnpm test`、`windows/src-tauri/` 跑 `cargo test --locked`。
 
 本项目是 **macOS App**，可在本机直接构建与运行验证：
 
@@ -139,3 +141,7 @@ Swift 源文件落在 `Glint/` 下时，方案里说明是否需要 `xcodegen ge
 
 - Debug 使用独立 bundle id 与偏好域；首次启动会从生产域 seed `glint.*` 键（见 `GlintApp.init`）
 - 改偏好键 / 持久化路径时，确认不会在 dev/prod 之间互相污染
+
+## 本地文件交付
+
+需要用户打开或双击成品时，先确认文件存在，在 macOS 用 `open -R '/绝对路径/文件名'` 定位并说明下一步；失败时给完整路径。用户明确要求预览普通文档时可用 `open`，可执行文件只定位，不代启动。日常代码修改不弹访达。
