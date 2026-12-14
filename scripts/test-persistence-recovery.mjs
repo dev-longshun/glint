@@ -29,6 +29,8 @@ struct Color {
 }
 enum PaneAgentKind: String { case claude, codex, opencode, devin, omp, grok }
 struct WorkspacePaneKey { let workspace: UUID; let pane: PaneID }
+/// Pane rebuilds this runtime binding from the backlog; it is not Codable.
+struct PairRun {}
 /// Stand in for the bot lookup behind Workspace.isTelegramAssistant; never matches.
 enum BotRegistry { static func botName(fromStartupCommand command: String?) -> String? { nil } }
 /// Stand in for the Assistant constants Workspace reads.
