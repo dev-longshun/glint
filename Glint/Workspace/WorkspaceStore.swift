@@ -289,6 +289,8 @@ struct Pane: Identifiable, Codable {
     var startupCommand: String?
     /// The next mount is an explicit backlog resume, even after an app restart.
     var parkedResume: ParkedPaneResume?
+    // Rebuilt from the backlog on launch, including workspaces from before the status panel.
+    var pairRun: PairRun?
 
     private enum CodingKeys: String, CodingKey {
         case id, title, workingDirectory, lastAgent, sessionIds, codexHome, launchFlags
@@ -2041,7 +2043,16 @@ final class WorkspaceStore: ObservableObject {
         self.externalControlNow = externalControlNow
         self.activity = activity
         let loaded = Persistence.load() ?? PersistedState.fresh
-        self.workspaces = loaded.workspaces
+        self.workspaces = loaded.workspaces.map { workspace in
+            var restored = workspace
+            if workspace.panes[PairStart.reviewerPane] != nil,
+               let left = workspace.panes[PairStart.logPane], left.lastAgent == nil,
+               let run = PairRegistry.shared.run(for: workspace.id),
+               FileManager.default.fileExists(atPath: run.logFile.path) {
+                restored.panes[left.id]?.pairRun = run
+            }
+            return restored
+        }
         let shouldRestore = (UserDefaults.standard.object(forKey: "glint.restoreLastWorkspace") as? Bool) ?? true
         let firstActiveID = loaded.workspaces.first(where: { !$0.archived })?.id
             ?? loaded.workspaces.first?.id
@@ -2566,6 +2577,7 @@ final class WorkspaceStore: ObservableObject {
             }
         }
         if let startup = startupInput(for: key) { return startup }
+        if let run = pane?.pairRun, pane?.lastAgent == nil { return PairStart.logCommandLine(run.logFile) + "\n" }
         guard let pane, let token = pane.lastAgent, let kind = PaneAgentKind(rawValue: token),
               restoreEnabled(for: kind) else { return nil }
         let sid = pane.sessionIds[kind.rawValue].flatMap { Self.isValidSessionId($0) ? $0 : nil }
@@ -3752,9 +3764,9 @@ final class WorkspaceStore: ObservableObject {
     /// Codex's log in the left pane (`PairStart.logPane`), Claude in the
     /// right (`PairStart.reviewerPane`), which gets the keyboard. Same
     /// folder and naming as `controlCreateWorkspace`.
-    func controlCreatePairWorkspace(cwd: String, name: String?, logInput: String,
+    func controlCreatePairWorkspace(cwd: String, name: String?, run: PairRun,
                                     reviewerInput: String) -> Result<UUID, WorkspaceControlError> {
-        let created = controlCreateWorkspace(cwd: cwd, name: name, initialInput: logInput)
+        let created = controlCreateWorkspace(cwd: cwd, name: name, initialInput: PairStart.logCommandLine(run.logFile))
         guard case let .success(made) = created else {
             if case let .failure(error) = created { return .failure(error) }
             return .failure(.badRequest)
@@ -3763,6 +3775,7 @@ final class WorkspaceStore: ObservableObject {
         guard let i = workspaces.firstIndex(where: { $0.id == id }),
               let t = workspaces[i].selectedTabIndex else { return .failure(.badRequest) }
         let left = PairStart.logPane, right = PairStart.reviewerPane
+        workspaces[i].panes[left]?.pairRun = run
         let cwd = workspaces[i].panes[left]?.workingDirectory
         workspaces[i].panes[right] = Pane(id: right, title: "zsh", workingDirectory: cwd)
         workspaces[i].nextPaneSeq = max(workspaces[i].nextPaneSeq, right.value + 1)
@@ -4603,14 +4616,15 @@ final class WorkspaceStore: ObservableObject {
     }
 
     /// Returns whether a saved Agent session could not be identified locally.
-    func restoreBacklogWorkspace(_ id: UUID, pairLogFile: URL?) -> Bool {
+    func restoreBacklogWorkspace(_ id: UUID, pairRun: PairRun?) -> Bool {
         guard let index = workspaces.firstIndex(where: { $0.id == id && $0.archived }) else { return false }
         let panes = workspaces[index].panes
         let agents = panes.values.filter { $0.lastAgent != nil }
         for pane in panes.keys { workspaces[index].panes[pane]?.parkedResume = .exactSession }
-        if let pairLogFile {
+        if let pairRun {
             if let left = panes[PairStart.logPane], left.lastAgent == nil {
-                workspaces[index].panes[left.id]?.parkedResume = .pairLog(pairLogFile.path)
+                workspaces[index].panes[left.id]?.pairRun = pairRun
+                workspaces[index].panes[left.id]?.parkedResume = .pairLog(pairRun.logFile.path)
             }
             workspaces[index].panes[PairStart.reviewerPane]?.parkedResume = .pairReviewer
         }

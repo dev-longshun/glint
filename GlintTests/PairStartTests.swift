@@ -65,11 +65,15 @@ final class PairStartTests: XCTestCase {
         XCTAssertEqual(spec?["project"], "/tmp/woaideyu")
         XCTAssertTrue(FileManager.default.fileExists(atPath: run.logFile.path))
 
+        let status = PairRunStatus(phase: .completed, round: 2)
+        status.write(to: run.statusFile)
         try Data("abc".utf8).write(to: run.sessionFile)
         XCTAssertTrue(run.prepare(project: "/tmp/woaideyu", fresh: false))
         XCTAssertTrue(FileManager.default.fileExists(atPath: run.sessionFile.path), "reopening carries on")
+        XCTAssertEqual(try JSONDecoder().decode(PairRunStatus.self, from: Data(contentsOf: run.statusFile)).phase, .completed)
         XCTAssertTrue(run.prepare(project: "/tmp/woaideyu", fresh: true))
         XCTAssertFalse(FileManager.default.fileExists(atPath: run.sessionFile.path), "a fresh start, a new session")
+        XCTAssertEqual(try JSONDecoder().decode(PairRunStatus.self, from: Data(contentsOf: run.statusFile)).phase, .waiting)
     }
 
     func testPickedModelGoesIntoTheCommandAndThePairRunSpec() throws {
@@ -151,6 +155,9 @@ final class PairStartTests: XCTestCase {
         try write("done/006-f.md", status: "完成", workspace: UUID(), pair: false)
         XCTAssertEqual(PairRegistry.scan(dir), [running, finished])
         let registry = PairRegistry(directory: dir)
+        XCTAssertEqual(registry.run(for: running)?.number, 1)
+        XCTAssertEqual(registry.run(for: finished)?.number, 1)
+        XCTAssertNil(registry.run(for: plain))
         XCTAssertTrue(registry.isActive(finished))
         XCTAssertFalse(registry.isActive(dropped))
     }

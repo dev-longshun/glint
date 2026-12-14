@@ -126,6 +126,9 @@ targets:
       - path: GlintTests
         excludes:
           - "**/.DS_Store"
+          - Fixtures/PairRun.jsonl
+      - path: GlintTests/Fixtures/PairRun.jsonl
+        buildPhase: resources
     dependencies:
       - target: Glint
     settings:

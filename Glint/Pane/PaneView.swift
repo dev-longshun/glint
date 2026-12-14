@@ -34,9 +34,15 @@ struct PaneView: View {
         if let wsID = workspaceID,
            let ws = store.workspaces.first(where: { $0.id == wsID }),
            let pane = ws.panes[paneID] {
-            paneBody(workspaceID: wsID,
-                     focusedPane: ws.selectedTab?.focusedPane ?? paneID,
-                     cwd: pane.workingDirectory)
+            let focused = ws.selectedTab?.focusedPane ?? paneID
+            if let run = pane.pairRun {
+                PairRunPane(run: run) {
+                    paneBody(workspaceID: wsID, focusedPane: focused, cwd: pane.workingDirectory)
+                }
+                .id(wsID)
+            } else {
+                paneBody(workspaceID: wsID, focusedPane: focused, cwd: pane.workingDirectory)
+            }
         } else {
             paneBacking
         }

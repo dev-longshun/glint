@@ -115,6 +115,7 @@ struct PairRun {
         self.directory = backlogDirectory.appendingPathComponent("runs", isDirectory: true)
     }
 
+    var statusFile: URL { directory.appendingPathComponent("\(number).status.json") }
     var specFile: URL { directory.appendingPathComponent("\(number).json") }
     var logFile: URL { directory.appendingPathComponent("\(number).log") }
     /// Codex's session id after the first round, for `codex exec resume`.
@@ -135,6 +136,7 @@ struct PairRun {
             let spec = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
             try spec.write(to: specFile, options: .atomic)
             if fresh {
+                PairRunStatus().write(to: statusFile)
                 for url in [sessionFile, roundFile, lastMessageFile] where fm.fileExists(atPath: url.path) {
                     try fm.removeItem(at: url)
                 }
@@ -161,10 +163,10 @@ final class PairRegistry {
     static let shared = PairRegistry()
 
     let directory: URL
-    private var cache: (at: Date, workspaces: Set<UUID>)?
+    private var cache: (at: Date, workspaces: [UUID: Int])?
     /// done/ only grows or shrinks; a closed file's `mode` / `workspace`
     /// don't change. Keyed on the folder's modification date.
-    private var doneCache: (modified: Date?, workspaces: Set<UUID>)?
+    private var doneCache: (modified: Date?, workspaces: [UUID: Int])?
     private let maxAge: TimeInterval = 5
 
     init(directory: URL = BacklogStore.defaultDirectory) {
@@ -173,48 +175,52 @@ final class PairRegistry {
 
     func invalidate() { cache = nil; doneCache = nil }
 
-    func activeWorkspaces(now: Date = Date()) -> Set<UUID> {
+    private func activeWorkspaces(now: Date = Date()) -> [UUID: Int] {
         if let cache, now.timeIntervalSince(cache.at) < maxAge { return cache.workspaces }
         let done = Self.doneDirectory(directory)
         let modified = (try? done.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
         if doneCache == nil || doneCache?.modified != modified {
             doneCache = (modified, Self.scanDone(done))
         }
-        let found = Self.scanOpen(directory).union(doneCache?.workspaces ?? [])
+        let found = Self.scanOpen(directory).merging(doneCache?.workspaces ?? [:]) { current, _ in current }
         cache = (now, found)
         return found
     }
 
-    func isActive(_ workspace: UUID) -> Bool { activeWorkspaces().contains(workspace) }
+    func isActive(_ workspace: UUID) -> Bool { activeWorkspaces()[workspace] != nil }
+
+    func run(for workspace: UUID) -> PairRun? {
+        activeWorkspaces()[workspace].map { PairRun(number: $0, backlogDirectory: directory) }
+    }
 
     /// Every workspace a pair to-do names, open or finished. Workspaces that
     /// were since closed don't matter: nothing asks about them.
     nonisolated static func scan(_ directory: URL) -> Set<UUID> {
-        scanOpen(directory).union(scanDone(doneDirectory(directory)))
+        Set(scanOpen(directory).keys).union(scanDone(doneDirectory(directory)).keys)
     }
 
     nonisolated static func doneDirectory(_ directory: URL) -> URL {
         directory.appendingPathComponent("done", isDirectory: true)
     }
 
-    nonisolated static func scanOpen(_ directory: URL) -> Set<UUID> {
+    nonisolated static func scanOpen(_ directory: URL) -> [UUID: Int] {
         workspaces(in: directory, status: .doing)
     }
 
-    nonisolated static func scanDone(_ folder: URL) -> Set<UUID> {
+    nonisolated static func scanDone(_ folder: URL) -> [UUID: Int] {
         workspaces(in: folder, status: .done)
     }
 
-    private nonisolated static func workspaces(in folder: URL, status: BacklogStatus) -> Set<UUID> {
+    private nonisolated static func workspaces(in folder: URL, status: BacklogStatus) -> [UUID: Int] {
         let urls = (try? FileManager.default.contentsOfDirectory(
             at: folder, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
-        var out: Set<UUID> = []
+        var out: [UUID: Int] = [:]
         for url in urls where url.pathExtension.lowercased() == "md" {
             guard let text = try? String(contentsOf: url, encoding: .utf8),
                   text.contains("mode:") else { continue }
             let item = BacklogDocument.item(url: url, text: text)
             if item.problem == nil, item.isPair, item.status == status, let ws = item.workspace {
-                out.insert(ws)
+                out[ws] = item.number
             }
         }
         return out

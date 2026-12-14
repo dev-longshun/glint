@@ -851,12 +851,12 @@ final class BacklogStore: ObservableObject {
         guard rewrite(fresh, { try BacklogDocument.setField($0, "status", BacklogStatus.doing.rawValue) }) else {
             return .failed
         }
-        let logFile = fresh.number.flatMap { number -> URL? in
+        let pairRun = fresh.number.flatMap { number -> PairRun? in
             guard fresh.isPair else { return nil }
             let run = PairRun(number: number, backlogDirectory: directory)
-            return FileManager.default.fileExists(atPath: run.specFile.path) ? run.logFile : nil
+            return FileManager.default.fileExists(atPath: run.specFile.path) ? run : nil
         }
-        let missingSession = store.restoreBacklogWorkspace(id, pairLogFile: logFile)
+        let missingSession = store.restoreBacklogWorkspace(id, pairRun: pairRun)
         PairRegistry.shared.invalidate()
         return .restored(id, missingSession: missingSession)
     }
@@ -1109,8 +1109,7 @@ final class BacklogStore: ObservableObject {
         let reviewerLine = PairStart.reviewerCommandLine(reviewerCommand, promptFile: file)
         let workspaceID: UUID
         switch store.controlCreatePairWorkspace(cwd: project, name: item.workspaceName,
-                                                logInput: PairStart.logCommandLine(run.logFile),
-                                                reviewerInput: reviewerLine) {
+                                                run: run, reviewerInput: reviewerLine) {
         case let .success(id): workspaceID = id
         case .failure: return .failure(.createFailed)
         }

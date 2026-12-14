@@ -524,14 +524,14 @@ private enum PairRunCommand {
             throw CLIError("Cannot write the log / 写不了日志: \(logFile.path)")
         }
         defer { try? log.close() }
-        let start = log.seekToEndOfFile()
+        log.seekToEndOfFile()
         let stamp = DateFormatter.localizedString(from: Date(), dateStyle: .none, timeStyle: .medium)
         let modelNote = model.map { " · \($0)" } ?? ""
         log.write(Data("\n━━━━ 第 \(round) 轮 · \(stamp)\(modelNote) ━━━━\n\(task)\n━━━━━━━━━━━━━━━━━━━━\n".utf8))
 
         var codexArgs = ["codex", "exec"]
-        if let session { codexArgs.append("resume") }
-        codexArgs += ["--dangerously-bypass-approvals-and-sandbox", "--skip-git-repo-check",
+        if session != nil { codexArgs.append("resume") }
+        codexArgs += ["--json", "--dangerously-bypass-approvals-and-sandbox", "--skip-git-repo-check",
                       "-o", lastFile.path]
         if let model { codexArgs += ["--model", model] }
         if let session { codexArgs.append(session) } else { codexArgs += ["-C", project] }
@@ -547,27 +547,27 @@ private enum PairRunCommand {
         process.environment = env
         let input = Pipe()
         process.standardInput = input
-        process.standardOutput = log
+        let output = Pipe()
+        let statusFile = runs.appendingPathComponent("\(number).status.json")
+        process.standardOutput = output
         process.standardError = log
         do { try process.run() } catch {
+            PairRunStatus(phase: .failed, round: round, error: PairRunStatus.summary(error.localizedDescription),
+                          endedAt: Date(), endReason: "launch").write(to: statusFile)
             throw CLIError("Cannot start codex; is it on PATH? / 启动不了 codex，PATH 里有吗？ \(error.localizedDescription)")
         }
-        input.fileHandleForWriting.write(Data(task.utf8))
+        // Drain stdout concurrently with stdin and waitUntilExit. Only the reader
+        // touches the event stream; join it before publishing the final snapshot.
+        let recorder = PairRunRecorder(round: round, pid: process.processIdentifier, log: log,
+                                       statusFile: statusFile, sessionFile: session == nil ? sessionFile : nil)
+        let reader = DispatchQueue(label: "glint.pair.stdout")
+        reader.async { recorder.drain(output.fileHandleForReading) }
+        try? input.fileHandleForWriting.write(contentsOf: Data(task.utf8))
         try? input.fileHandleForWriting.close()
         process.waitUntilExit()
         let status = process.terminationStatus
+        reader.sync { recorder.finish(code: status, signalled: process.terminationReason == .uncaughtSignal) }
         log.write(Data("\n━━━━ 第 \(round) 轮结束 · 退出码 \(status) ━━━━\n".utf8))
-
-        // The first round's session id, for the next round's resume.
-        if session == nil, let reader = FileHandle(forReadingAtPath: logFile.path) {
-            reader.seek(toFileOffset: start)
-            let written = String(decoding: reader.readDataToEndOfFile(), as: UTF8.self)
-            try? reader.close()
-            if let line = written.split(separator: "\n").first(where: { $0.hasPrefix("session id:") }) {
-                let id = line.dropFirst("session id:".count).trimmingCharacters(in: .whitespaces)
-                if !id.isEmpty { try? Data(id.utf8).write(to: sessionFile, options: .atomic) }
-            }
-        }
 
         let last = fm.contents(atPath: lastFile.path).map { String(decoding: $0, as: UTF8.self) } ?? ""
         var out = "Codex 第 \(round) 轮结束（退出码 \(status)）。\n"

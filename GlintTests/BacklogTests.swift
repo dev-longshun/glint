@@ -361,7 +361,8 @@ final class BacklogTests: XCTestCase {
         let store = WorkspaceStore(activity: PaneActivityStore())
         let other = Workspace.fresh(name: "Keep Open", accentHex: "5E5CE6", symbol: "1")
         store.workspaces = [other]
-        let id = try store.controlCreatePairWorkspace(cwd: dir.path, name: "Pair", logInput: "", reviewerInput: "").get()
+        let run = PairRun(number: 20, backlogDirectory: dir)
+        let id = try store.controlCreatePairWorkspace(cwd: dir.path, name: "Pair", run: run, reviewerInput: "").get()
         let linked = try XCTUnwrap(store.workspaces.first { $0.id == id })
         XCTAssertEqual(Set(linked.panes.keys), [PairStart.logPane, PairStart.reviewerPane])
         let text = try BacklogDocument.setField(mapped(20, status: "进行中"), "workspace", id.uuidString)
@@ -500,7 +501,7 @@ final class BacklogTests: XCTestCase {
         workspace.panes[pane]?.codexHome = "/tmp/codex test"
         workspace.panes[pane]?.launchFlags["codex"] = ["--no-daemon"]
         store.workspaces = [workspace]
-        XCTAssertFalse(store.restoreBacklogWorkspace(workspace.id, pairLogFile: nil))
+        XCTAssertFalse(store.restoreBacklogWorkspace(workspace.id, pairRun: nil))
         let command = try XCTUnwrap(store.initialCommand(for: key))
         XCTAssertTrue(command.hasPrefix("CODEX_HOME='/tmp/codex test' codex resume "))
         XCTAssertTrue(command.contains("--no-daemon "))
@@ -509,7 +510,7 @@ final class BacklogTests: XCTestCase {
         workspace.panes[pane]?.lastAgent = "pi"
         workspace.panes[pane]?.sessionIds["pi"] = session
         store.workspaces = [workspace]
-        XCTAssertFalse(store.restoreBacklogWorkspace(workspace.id, pairLogFile: nil))
+        XCTAssertFalse(store.restoreBacklogWorkspace(workspace.id, pairRun: nil))
         XCTAssertEqual(store.initialCommand(for: key), "pi --session \(session)\n")
     }
 
@@ -576,8 +577,12 @@ final class BacklogTests: XCTestCase {
         store.workspaces[index].panes[PairStart.reviewerPane]?.lastAgent = "claude"
         let session = UUID().uuidString
         store.workspaces[index].panes[PairStart.reviewerPane]?.sessionIds["claude"] = session
+        XCTAssertEqual(store.workspaces[index].panes[PairStart.logPane]?.pairRun?.statusFile, run.statusFile)
         XCTAssertTrue(backlog.park(item, in: store))
+        // Reloading a parked workspace loses the transient binding.
+        store.workspaces[index].panes[PairStart.logPane]?.pairRun = nil
         XCTAssertEqual(backlog.unpark(try XCTUnwrap(backlog.item(id: item.id)), in: store), .restored(id, missingSession: false))
+        XCTAssertEqual(store.workspaces[index].panes[PairStart.logPane]?.pairRun?.statusFile, run.statusFile)
         XCTAssertEqual(store.selectedWorkspace?.selectedTab?.root.leaves, [PairStart.logPane, PairStart.reviewerPane])
         XCTAssertEqual(store.initialCommand(for: .init(workspace: id, pane: PairStart.logPane)),
                        PairStart.logCommandLine(run.logFile) + "\n")
