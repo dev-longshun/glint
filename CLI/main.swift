@@ -493,6 +493,8 @@ private enum PairRunCommand {
         guard fm.fileExists(atPath: project, isDirectory: &isDir), isDir.boolValue else {
             throw CLIError("Project folder not found / 项目目录不存在: \(project)")
         }
+        // Picked when the pair was started (hover menu on 双终端开工).
+        let model = (object["model"] as? String).flatMap { $0.isEmpty ? nil : $0 }
 
         // One run at a time per to-do.
         let lockPath = runs.appendingPathComponent("\(number).lock").path
@@ -522,12 +524,14 @@ private enum PairRunCommand {
         defer { try? log.close() }
         let start = log.seekToEndOfFile()
         let stamp = DateFormatter.localizedString(from: Date(), dateStyle: .none, timeStyle: .medium)
-        log.write(Data("\n━━━━ 第 \(round) 轮 · \(stamp) ━━━━\n\(task)\n━━━━━━━━━━━━━━━━━━━━\n".utf8))
+        let modelNote = model.map { " · \($0)" } ?? ""
+        log.write(Data("\n━━━━ 第 \(round) 轮 · \(stamp)\(modelNote) ━━━━\n\(task)\n━━━━━━━━━━━━━━━━━━━━\n".utf8))
 
         var codexArgs = ["codex", "exec"]
         if let session { codexArgs.append("resume") }
         codexArgs += ["--dangerously-bypass-approvals-and-sandbox", "--skip-git-repo-check",
                       "-o", lastFile.path]
+        if let model { codexArgs += ["--model", model] }
         if let session { codexArgs.append(session) } else { codexArgs += ["-C", project] }
         codexArgs.append("-")
 

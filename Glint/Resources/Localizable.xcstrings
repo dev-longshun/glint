@@ -10862,6 +10862,182 @@
           }
         }
       }
+    },
+    "pick a model": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选模型"
+          }
+        }
+      }
+    },
+    "Lead · Claude": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "负责人 · Claude"
+          }
+        }
+      }
+    },
+    "Worker · Codex": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "干活 · Codex"
+          }
+        }
+      }
+    },
+    "Pick the lead, then click a Codex model to start.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "先选负责人，再点 Codex 的模型开工"
+          }
+        }
+      }
+    },
+    "default": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "默认"
+          }
+        }
+      }
+    },
+    "Models for CC Start": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CC 开工可选的模型"
+          }
+        }
+      }
+    },
+    "Models for CX Start": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CX 开工可选的模型"
+          }
+        }
+      }
+    },
+    "Not set": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "不指定"
+          }
+        }
+      }
+    },
+    "Exact model IDs (as cc-switch lists them), each with a note on when to use it. Rest the pointer on CC Start or Pair Start to pick one; a plain click uses the default. Glint adds --model to the command.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "写具体型号（和 cc-switch 列表里的一样），每个配一句什么时候用。鼠标停在「CC 开工」或「双终端开工」上可从中挑一个，直接点按钮用默认模型。Glint 会在命令后加 --model。"
+          }
+        }
+      }
+    },
+    "Rest the pointer on CX Start or Pair Start to pick one; a plain click uses the default. Pair Start passes it to Codex through glint pair run.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "鼠标停在「CX 开工」或「双终端开工」上可从中挑一个，直接点按钮用默认模型。双终端开工时经 glint pair run 交给 Codex。"
+          }
+        }
+      }
+    },
+    "Most tasks": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "大部分任务"
+          }
+        }
+      }
+    },
+    "Hard": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "困难"
+          }
+        }
+      }
+    },
+    "Everyday": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "日常"
+          }
+        }
+      }
+    },
+    "Note, e.g. light tasks": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "说明，如：轻量任务"
+          }
+        }
+      }
+    },
+    "Add Model": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "添加模型"
+          }
+        }
+      }
+    },
+    "Light work": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "轻量"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

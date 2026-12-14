@@ -70,6 +70,50 @@ final class PairStartTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: run.sessionFile.path), "a fresh start, a new session")
     }
 
+    func testPickedModelGoesIntoTheCommandAndThePairRunSpec() throws {
+        XCTAssertEqual(BacklogStart.withModel("claude", "opus"), "claude --model opus")
+        XCTAssertEqual(BacklogStart.withModel("codex --no-daemon", "gpt-5.5"), "codex --no-daemon --model gpt-5.5")
+        XCTAssertEqual(BacklogStart.withModel("cc --model sonnet --verbose", "opus"), "cc --verbose --model opus",
+                       "the picked model replaces one already in the command")
+        XCTAssertEqual(BacklogStart.withModel("cx -m a", "b"), "cx --model b")
+        XCTAssertEqual(BacklogStart.withModel("claude", "opus[1m]"), "claude --model 'opus[1m]'", "zsh globs []")
+        XCTAssertEqual(BacklogStart.withModel("claude", nil), "claude")
+        XCTAssertEqual(BacklogStart.withModel("", "opus"), "", "empty = copy the prompt")
+
+        let list = BacklogStart.encodeModels([
+            StartModelOption(model: " claude-opus-5-5 ", note: "大部分任务"),
+            StartModelOption(model: "", note: "half typed"),
+            StartModelOption(model: "claude-opus-5-5", note: "repeat"),
+            StartModelOption(model: "claude-sonnet-5-5", note: ""),
+        ])
+        XCTAssertEqual(BacklogStart.decodeModels(list), [
+            StartModelOption(model: "claude-opus-5-5", note: "大部分任务"),
+            StartModelOption(model: "claude-sonnet-5-5", note: ""),
+        ])
+
+        let defaults = UserDefaults(suiteName: "models-\(UUID().uuidString)")!
+        XCTAssertEqual(BacklogStart.models(.claude, defaults).map(\.model),
+                       ["claude-opus-5-5", "claude-fable-5-2", "claude-sonnet-5-5"], "exact IDs until edited")
+        XCTAssertEqual(BacklogStart.models(.codex, defaults).map(\.model), ["gpt-6.3-astra", "gpt-6.2-sol"])
+        XCTAssertEqual(StartModels().resolved(.claude, defaults), "claude-opus-5-5")
+        defaults.set("", forKey: BacklogStart.claudeDefaultModelKey)
+        XCTAssertNil(StartModels().resolved(.claude, defaults), "not set = the agent's own setting")
+        defaults.set("sonnet", forKey: BacklogStart.claudeDefaultModelKey)
+        XCTAssertEqual(StartModels().resolved(.claude, defaults), "sonnet")
+        XCTAssertEqual(StartModels(claude: "opus").resolved(.claude, defaults), "opus")
+        XCTAssertEqual(StartModels(claude: "opus").resolved(.codex, defaults), "gpt-6.3-astra")
+
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("pairmodel-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let run = PairRun(number: 7, backlogDirectory: dir)
+        XCTAssertTrue(run.prepare(project: "/tmp/x", fresh: true, codexModel: "gpt-5.5"))
+        let spec = try JSONSerialization.jsonObject(with: Data(contentsOf: run.specFile)) as? [String: String]
+        XCTAssertEqual(spec?["model"], "gpt-5.5", "glint pair run reads it from N.json")
+        XCTAssertTrue(run.prepare(project: "/tmp/x", fresh: false))
+        let plain = try JSONSerialization.jsonObject(with: Data(contentsOf: run.specFile)) as? [String: String]
+        XCTAssertNil(plain?["model"])
+    }
+
     func testPairIsReadFromTheBacklog() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("pair-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

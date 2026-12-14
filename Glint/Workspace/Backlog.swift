@@ -967,12 +967,14 @@ final class BacklogStore: ObservableObject {
     /// clipboard only. The capacity warning is the caller's job (it's a
     /// question for the user, not a refusal).
     func start(_ item: BacklogItem, in store: WorkspaceStore, agent: StartAgent = .claude,
+               models: StartModels = StartModels(),
                today: Date = Date(), launch: String? = nil,
                copy: (String) -> Void = BacklogStore.copyToPasteboard) -> Result<UUID, StartError> {
         if let problem = startProblem(item) { return .failure(problem) }
         guard let project = item.project else { return .failure(.noProject) }
         let raw = (launch ?? BacklogStart.savedCommand(agent)).trimmingCharacters(in: .whitespacesAndNewlines)
-        let command = BacklogStart.launchCommand(raw, agent: agent)
+        let model = models.resolved(agent)
+        let command = BacklogStart.withModel(BacklogStart.launchCommand(raw, agent: agent), model)
         var input: String?
         if !command.isEmpty, !item.prompt.isEmpty {
             let file = promptFile(for: item)
@@ -991,7 +993,8 @@ final class BacklogStore: ObservableObject {
         }
         if input != nil {
             store.watchStartPrompt(item.prompt, workspace: workspaceID, pane: PaneID(value: 0))
-            let name = command.split(separator: " ").first.map(String.init) ?? command
+            var name = command.split(separator: " ").first.map(String.init) ?? command
+            if let model { name += " (\(model))" }
             flash(String(localized: "Started \(name) with the prompt. It's on the clipboard too."))
         } else {
             flash(String(localized: "Prompt copied. Paste it into the new workspace."))
@@ -1007,7 +1010,8 @@ final class BacklogStore: ObservableObject {
     /// it, send it back or commit and close it. The left pane shows Codex's
     /// output as it runs. Marks the to-do `mode: pair`, since
     /// `glint todo done` only works on those.
-    func startPair(_ item: BacklogItem, in store: WorkspaceStore, today: Date = Date(),
+    func startPair(_ item: BacklogItem, in store: WorkspaceStore, models: StartModels = StartModels(),
+                   today: Date = Date(),
                    reviewer: String = BacklogStart.savedCommand(.claude)) -> Result<UUID, StartError> {
         if let problem = startProblem(item) { return .failure(problem) }
         guard let project = item.project else { return .failure(.noProject) }
@@ -1015,9 +1019,11 @@ final class BacklogStore: ObservableObject {
         let run = PairRun(number: number, backlogDirectory: directory)
         // A fresh start begins a new Codex session; reopening one in
         // progress carries on with the same one.
-        guard run.prepare(project: project, fresh: item.status != .doing) else { return .failure(.writeFailed) }
+        // Codex's model goes in N.json for `glint pair run` to read.
+        guard run.prepare(project: project, fresh: item.status != .doing,
+                          codexModel: models.resolved(.codex)) else { return .failure(.writeFailed) }
         let file = PairStart.reviewerPromptFile(for: item, in: directory)
-        let reviewerCommand = PairStart.reviewerCommand(reviewer)
+        let reviewerCommand = BacklogStart.withModel(PairStart.reviewerCommand(reviewer), models.resolved(.claude))
         let reviewerLine = PairStart.reviewerCommandLine(reviewerCommand, promptFile: file)
         let workspaceID: UUID
         switch store.controlCreatePairWorkspace(cwd: project, name: item.workspaceName,
@@ -1163,12 +1169,43 @@ enum StartAgent: Equatable {
 }
 
 /// Fork: the three start buttons, left to right: CX 开工, CC 开工, 双终端开工.
-enum StartKind: Equatable {
+enum StartKind: Hashable {
     case codex, claude, pair
 
     /// The main (rightmost-lit) one for a to-do: the pair start on a
     /// deterministic one, else CC 开工.
     static func primary(for item: BacklogItem) -> StartKind { item.isPair ? .pair : .claude }
+}
+
+/// Fork: one model on a start button's menu: the exact ID passed to
+/// `--model` and the user's note on when to use it.
+struct StartModelOption: Codable, Hashable {
+    var model: String
+    var note: String
+}
+
+/// Fork: which model 开工 asks for. nil = the default in Settings →
+/// Assistant (which may itself be "the agent's own setting": no flag).
+/// The hover menus on the start buttons fill these in.
+struct StartModels: Equatable {
+    var claude: String?
+    var codex: String?
+
+    init(claude: String? = nil, codex: String? = nil) {
+        self.claude = claude
+        self.codex = codex
+    }
+
+    func resolved(_ agent: StartAgent, _ defaults: UserDefaults = .standard) -> String? {
+        let picked: String?
+        switch agent {
+        case .claude: picked = claude
+        case .codex: picked = codex
+        }
+        let model = picked?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let model, !model.isEmpty { return model }
+        return BacklogStart.defaultModel(agent, defaults)
+    }
 }
 
 /// Fork: what 开工 types into the new workspace. Kept in UserDefaults:
@@ -1178,6 +1215,91 @@ enum BacklogStart {
     static let defaultCommand = "claude"
     static let codexCommandKey = "glint.backlog.codexStartCommand"
     static let defaultCodexCommand = "codex"
+
+    /// The models offered on hover, one list per agent: exact model IDs
+    /// (what `--model` takes, as in cc-switch) with the user's own note
+    /// ("most tasks", "hard"…). Stored as JSON. The default is what a
+    /// plain click uses; empty = no `--model`, the agent's own setting.
+    static let claudeModelListKey = "glint.backlog.claudeModelList"
+    static let codexModelListKey = "glint.backlog.codexModelList"
+    static let claudeDefaultModelKey = "glint.backlog.claudeDefaultModel"
+    static let codexDefaultModelKey = "glint.backlog.codexDefaultModel"
+
+    static func modelListKey(_ agent: StartAgent) -> String {
+        agent == .claude ? claudeModelListKey : codexModelListKey
+    }
+
+    static func defaultModelKey(_ agent: StartAgent) -> String {
+        agent == .claude ? claudeDefaultModelKey : codexDefaultModelKey
+    }
+
+    /// The list until the user edits it.
+    static func seedModels(_ agent: StartAgent) -> [StartModelOption] {
+        switch agent {
+        case .claude:
+            return [StartModelOption(model: "claude-opus-5-5", note: String(localized: "Most tasks")),
+                    StartModelOption(model: "claude-fable-5-2", note: String(localized: "Hard")),
+                    StartModelOption(model: "claude-sonnet-5-5", note: String(localized: "Light work"))]
+        case .codex:
+            return [StartModelOption(model: "gpt-6.3-astra", note: String(localized: "Everyday")),
+                    StartModelOption(model: "gpt-6.2-sol", note: String(localized: "Light work"))]
+        }
+    }
+
+    static func seedDefaultModel(_ agent: StartAgent) -> String {
+        seedModels(agent).first?.model ?? ""
+    }
+
+    static func seedModelList(_ agent: StartAgent) -> String { encodeModels(seedModels(agent)) }
+
+    static func models(_ agent: StartAgent, _ defaults: UserDefaults = .standard) -> [StartModelOption] {
+        decodeModels(defaults.string(forKey: modelListKey(agent)) ?? seedModelList(agent))
+    }
+
+    static func defaultModel(_ agent: StartAgent, _ defaults: UserDefaults = .standard) -> String? {
+        let value = (defaults.string(forKey: defaultModelKey(agent)) ?? seedDefaultModel(agent))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return value.isEmpty ? nil : value
+    }
+
+    static func encodeModels(_ models: [StartModelOption]) -> String {
+        guard let data = try? JSONEncoder().encode(models) else { return "[]" }
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    /// Rows with no model ID (half-typed in Settings) and repeats are dropped.
+    static func decodeModels(_ text: String) -> [StartModelOption] {
+        let raw = (try? JSONDecoder().decode([StartModelOption].self, from: Data(text.utf8))) ?? []
+        var seen = Set<String>()
+        return raw.compactMap { option in
+            let model = option.model.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !model.isEmpty, seen.insert(model).inserted else { return nil }
+            return StartModelOption(model: model, note: option.note.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+    }
+
+    /// `claude` + `opus` → `claude --model opus`. Both Claude Code and Codex
+    /// take `--model`. A model already in the command is replaced, so the
+    /// picked one wins. Names like `opus[1m]` are quoted (zsh globs `[]`).
+    static func withModel(_ command: String, _ model: String?) -> String {
+        let command = command.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let model = model?.trimmingCharacters(in: .whitespacesAndNewlines), !model.isEmpty,
+              !command.isEmpty else { return command }
+        var tokens: [String] = []
+        var skipNext = false
+        for token in command.split(whereSeparator: \.isWhitespace).map(String.init) {
+            if skipNext { skipNext = false; continue }
+            if token == "--model" || token == "-m" { skipNext = true; continue }
+            if token.hasPrefix("--model=") { continue }
+            tokens.append(token)
+        }
+        return (tokens + ["--model", shellWord(model)]).joined(separator: " ")
+    }
+
+    static func shellWord(_ text: String) -> String {
+        let plain = Set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.:/@+=")
+        return text.allSatisfy(plain.contains) ? text : quote(text)
+    }
 
     /// Empty means the old way: prompt on the clipboard, nothing launched.
     static func savedCommand(_ agent: StartAgent = .claude, _ defaults: UserDefaults = .standard) -> String {

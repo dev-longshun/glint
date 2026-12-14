@@ -414,15 +414,12 @@ struct BacklogRow: View {
         case .todo:
             // CX 开工 · CC 开工 · 双终端开工; the main one is the pair start
             // on a deterministic to-do, else CC 开工.
+            // Hover one to pick the model; a plain click uses the default.
             let primary = StartKind.primary(for: item)
-            TUIButton("CX Start", primary: primary == .codex) {
-                BacklogActions.requestStart(item, store: store, kind: .codex)
-            }
-            TUIButton("CC Start", primary: primary == .claude) {
-                BacklogActions.requestStart(item, store: store, kind: .claude)
-            }
-            TUIButton("Pair Start", primary: primary == .pair) {
-                BacklogActions.requestStart(item, store: store, kind: .pair)
+            ForEach([StartKind.codex, .claude, .pair], id: \.self) { kind in
+                TUIStartButton(kind: kind, primary: primary == kind) { models in
+                    BacklogActions.requestStart(item, store: store, kind: kind, models: models)
+                }
             }
         case .parked:
             TUIButton("Unpark", primary: true) { backlog.setStatus(item, .todo) }
@@ -724,7 +721,8 @@ enum BacklogActions {
 
     /// Returns the new workspace, nil when it didn't start.
     @discardableResult
-    static func requestStart(_ item: BacklogItem, store: WorkspaceStore, kind: StartKind = .claude) -> UUID? {
+    static func requestStart(_ item: BacklogItem, store: WorkspaceStore, kind: StartKind = .claude,
+                             models: StartModels = StartModels()) -> UUID? {
         let backlog = BacklogStore.shared
         guard let fresh = backlog.item(id: item.id) else { return nil }
         if fresh.status == .review {
@@ -735,9 +733,9 @@ enum BacklogActions {
         if fresh.status != .doing, !confirmCapacity(for: fresh) { return nil }
         let result: Result<UUID, BacklogStore.StartError>
         switch kind {
-        case .claude: result = backlog.start(fresh, in: store, agent: .claude)
-        case .codex: result = backlog.start(fresh, in: store, agent: .codex)
-        case .pair: result = backlog.startPair(fresh, in: store)
+        case .claude: result = backlog.start(fresh, in: store, agent: .claude, models: models)
+        case .codex: result = backlog.start(fresh, in: store, agent: .codex, models: models)
+        case .pair: result = backlog.startPair(fresh, in: store, models: models)
         }
         switch result {
         case let .success(id):
@@ -768,5 +766,225 @@ enum BacklogActions {
         alert.addButton(withTitle: String(localized: "Start Anyway"))
         alert.addButton(withTitle: String(localized: "Cancel"))
         return alert.runModal() == .alertFirstButtonReturn
+    }
+}
+
+// MARK: - Start buttons with a model menu
+
+/// Fork: `[CC 开工]` and friends. A click starts with the default model
+/// (Settings → Assistant); resting the pointer on it opens a menu of the
+/// models listed there. CC / CX: click a model to start with it. Pair:
+/// two columns: pick the lead (Claude) on the left, click the worker
+/// (Codex) on the right to start.
+struct TUIStartButton: View {
+    let kind: StartKind
+    var primary = false
+    /// `⌘↩` in front of the label, and the shortcut itself.
+    var shortcut = false
+    let start: (StartModels) -> Void
+
+    @Environment(\.tuiStyle) private var tui
+    @AppStorage(BacklogStart.claudeModelListKey) private var claudeModels = BacklogStart.seedModelList(.claude)
+    @AppStorage(BacklogStart.codexModelListKey) private var codexModels = BacklogStart.seedModelList(.codex)
+    @State private var menuOpen = false
+    @State private var overButton = false
+    @State private var overMenu = false
+    @State private var hoverToken = 0
+
+    static func title(_ kind: StartKind) -> String {
+        switch kind {
+        case .codex: String(localized: "CX Start")
+        case .claude: String(localized: "CC Start")
+        case .pair: String(localized: "Pair Start")
+        }
+    }
+
+    private var hasMenu: Bool {
+        let claude = !BacklogStart.decodeModels(claudeModels).isEmpty
+        let codex = !BacklogStart.decodeModels(codexModels).isEmpty
+        switch kind {
+        case .claude: return claude
+        case .codex: return codex
+        case .pair: return claude || codex
+        }
+    }
+
+    var body: some View {
+        let label = (shortcut ? "⌘↩ " : "") + Self.title(kind)
+        let button = TUIButton(verbatim: label, primary: primary) {
+            menuOpen = false
+            start(StartModels())
+        }
+        .onHover { overButton = $0; hoverChanged() }
+        .popover(isPresented: $menuOpen, arrowEdge: .bottom) {
+            StartModelMenu(kind: kind) { models in
+                menuOpen = false
+                // After the popover goes: starting may put up an alert.
+                DispatchQueue.main.async { start(models) }
+            }
+            .font(tui.font)
+            .environment(\.tuiStyle, tui)
+            .onHover { overMenu = $0; hoverChanged() }
+        }
+        if shortcut {
+            button.keyboardShortcut(.return, modifiers: .command)
+        } else {
+            button
+        }
+    }
+
+    /// Opens after a short rest on the button, closes a moment after the
+    /// pointer has left both the button and the menu.
+    private func hoverChanged() {
+        hoverToken += 1
+        let token = hoverToken
+        let want = (overButton || overMenu) && hasMenu
+        guard want != menuOpen else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + (want ? 0.3 : 0.25)) {
+            guard token == hoverToken else { return }
+            menuOpen = (overButton || overMenu) && hasMenu
+        }
+    }
+}
+
+/// The popover under a start button.
+private struct StartModelMenu: View {
+    let kind: StartKind
+    let start: (StartModels) -> Void
+
+    @Environment(\.tuiStyle) private var tui
+    /// Pair start: the lead picked on the left. nil = the default (no
+    /// --model when there is none).
+    @State private var lead: String?
+
+    private var claudeModels: [StartModelOption] { BacklogStart.models(.claude) }
+    private var codexModels: [StartModelOption] { BacklogStart.models(.codex) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            switch kind {
+            case .claude: single(.claude)
+            case .codex: single(.codex)
+            case .pair: pair
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .foregroundStyle(TUIStyle.fg)
+        .background(Theme.bgPane)
+        .onAppear { lead = BacklogStart.defaultModel(.claude) }
+    }
+
+    @ViewBuilder
+    private func single(_ agent: StartAgent) -> some View {
+        (Text(verbatim: TUIStartButton.title(kind) + " · ") + Text("pick a model"))
+            .foregroundStyle(TUIStyle.dim)
+        let fallback = BacklogStart.defaultModel(agent)
+        let options = BacklogStart.models(agent)
+        let width = Self.idWidth(options)
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(options, id: \.self) { option in
+                StartModelRow(option: option, idWidth: width, isDefault: option.model == fallback, marker: nil) {
+                    start(agent == .claude ? StartModels(claude: option.model) : StartModels(codex: option.model))
+                }
+            }
+        }
+    }
+
+    /// Left: the lead (Claude), a choice. Right: the worker (Codex), a
+    /// click starts. An empty list shows one row for the agent's own setting.
+    private var pair: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .top, spacing: 18) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Lead · Claude").foregroundStyle(TUIStyle.dim)
+                    let fallback = BacklogStart.defaultModel(.claude)
+                    let width = Self.idWidth(claudeModels)
+                    // No default model: a plain start passes no --model.
+                    if fallback == nil || claudeModels.isEmpty {
+                        StartModelRow(option: nil, idWidth: width, isDefault: true, marker: lead == nil) { lead = nil }
+                    }
+                    ForEach(claudeModels, id: \.self) { option in
+                        StartModelRow(option: option, idWidth: width, isDefault: option.model == fallback,
+                                      marker: lead == option.model) {
+                            lead = option.model
+                        }
+                    }
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Worker · Codex").foregroundStyle(TUIStyle.dim)
+                    let fallback = BacklogStart.defaultModel(.codex)
+                    let width = Self.idWidth(codexModels)
+                    if codexModels.isEmpty {
+                        StartModelRow(option: nil, idWidth: width, isDefault: true, marker: nil, startsWork: true) {
+                            start(StartModels(claude: lead))
+                        }
+                    }
+                    ForEach(codexModels, id: \.self) { option in
+                        StartModelRow(option: option, idWidth: width, isDefault: option.model == fallback,
+                                      marker: nil, startsWork: true) {
+                            start(StartModels(claude: lead, codex: option.model))
+                        }
+                    }
+                }
+            }
+            Text("Pick the lead, then click a Codex model to start.")
+                .foregroundStyle(TUIStyle.dimmer)
+        }
+    }
+
+    /// Model IDs are padded to the longest so the notes line up (the
+    /// font is monospaced).
+    static func idWidth(_ options: [StartModelOption]) -> Int {
+        max(options.map(\.model.count).max() ?? 0, String(localized: "Not set").count)
+    }
+}
+
+/// One model in the menu: `● claude-opus-5-5  most tasks · default`.
+/// `option` nil = "not set" (no --model). `marker` nil = no radio dot
+/// (clicking starts); true / false = the pair menu's lead choice.
+private struct StartModelRow: View {
+    let option: StartModelOption?
+    let idWidth: Int
+    let isDefault: Bool
+    let marker: Bool?
+    var startsWork = false
+    let action: () -> Void
+
+    @State private var hovering = false
+
+    var body: some View {
+        let tint = startsWork || marker == nil ? TUIStyle.link : TUIStyle.fg
+        Button(action: action) {
+            HStack(spacing: 6) {
+                if let marker {
+                    Text(verbatim: marker ? "●" : "○")
+                }
+                if let option {
+                    Text(verbatim: option.model.padding(toLength: idWidth, withPad: " ", startingAt: 0))
+                    let dim = hovering ? Theme.bgPane : TUIStyle.dim
+                    if !option.note.isEmpty {
+                        Text(verbatim: option.note).foregroundStyle(dim)
+                    }
+                    if isDefault {
+                        (option.note.isEmpty ? Text("default") : Text(verbatim: "· ") + Text("default"))
+                            .foregroundStyle(dim)
+                    }
+                } else {
+                    Text("Not set")
+                }
+                Spacer(minLength: 0)
+            }
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
+            .padding(.horizontal, 4)
+            .padding(.vertical, 1)
+            .foregroundStyle(hovering ? Theme.bgPane : tint)
+            .background(hovering ? tint : Color.clear)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .frame(minWidth: 120, alignment: .leading)
+        .onHover { hovering = $0 }
     }
 }

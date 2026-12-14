@@ -117,11 +117,15 @@ struct PairRun {
 
     /// Fresh: a new Codex session and an empty log. Otherwise (reopening a
     /// pair in progress) the session carries on and the log grows.
-    func prepare(project: String, fresh: Bool) -> Bool {
+    /// `codexModel` goes in `N.json` as `model`; `glint pair run` passes it
+    /// to `codex exec --model`. nil = Codex's own setting.
+    func prepare(project: String, fresh: Bool, codexModel: String? = nil) -> Bool {
         let fm = FileManager.default
         do {
             try fm.createDirectory(at: directory, withIntermediateDirectories: true)
-            let spec = try JSONSerialization.data(withJSONObject: ["project": project], options: [.sortedKeys])
+            var object = ["project": project]
+            if let codexModel, !codexModel.isEmpty { object["model"] = codexModel }
+            let spec = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
             try spec.write(to: specFile, options: .atomic)
             if fresh {
                 for url in [sessionFile, roundFile, lastMessageFile] where fm.fileExists(atPath: url.path) {

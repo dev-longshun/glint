@@ -199,8 +199,8 @@ struct BacklogReviewView: View {
                 // it has to stay a newline.
                 TUIButton(verbatim: "↩ " + String(localized: "Approve")) { approve(item, start: nil) }
                     .keyboardShortcut(editorFocused ? nil : .defaultAction)
-                StartKindButtons(lead: "Approve, then", primary: StartKind.primary(for: item)) { kind in
-                    approve(item, start: kind)
+                StartKindButtons(lead: "Approve, then", primary: StartKind.primary(for: item)) { kind, models in
+                    approve(item, start: kind, models: models)
                 }
             } else {
                 TUIButton(verbatim: "⌘↩ " + String(localized: "Save"), primary: true) { save(item) }
@@ -218,12 +218,14 @@ struct BacklogReviewView: View {
     }
 
     /// `start` nil = approve only; otherwise approve and start that way.
-    private func approve(_ item: BacklogItem, start kind: StartKind?) {
+    private func approve(_ item: BacklogItem, start kind: StartKind?, models: StartModels = StartModels()) {
         guard backlog.approve(item, prompt: draft) else { failed = true; return }
         BacklogReviewState.shared.discard()
         if let kind, let fresh = backlog.item(id: item.id) {
             // Let the card leave before a capacity alert can appear.
-            DispatchQueue.main.async { BacklogActions.requestStart(fresh, store: store, kind: kind) }
+            DispatchQueue.main.async {
+                BacklogActions.requestStart(fresh, store: store, kind: kind, models: models)
+            }
         }
     }
 
@@ -387,7 +389,7 @@ struct BacklogNewView: View {
             TUIButton("Add") { add(start: nil) }
                 .opacity(canAdd ? 1 : 0.4)
             // A new to-do is never a pair one yet, so CC 开工 leads.
-            StartKindButtons(lead: "Add, then", primary: .claude) { add(start: $0) }
+            StartKindButtons(lead: "Add, then", primary: .claude) { add(start: $0, models: $1) }
                 .opacity(canAdd ? 1 : 0.4)
         }
         .padding(.horizontal, 18)
@@ -434,13 +436,13 @@ struct BacklogNewView: View {
     // MARK: Saving
 
     /// `start` nil = add only; otherwise add and start that way.
-    private func add(start kind: StartKind?) {
+    private func add(start kind: StartKind?, models: StartModels = StartModels()) {
         guard canAdd, let project else { return }
         switch backlog.add(title: title, project: project, text: text) {
         case let .success(item):
             BacklogReviewState.shared.discard()
             if let kind {
-                DispatchQueue.main.async { BacklogActions.requestStart(item, store: store, kind: kind) }
+                DispatchQueue.main.async { BacklogActions.requestStart(item, store: store, kind: kind, models: models) }
             } else {
                 backlog.flash(item.number.map { String(localized: "Added #\($0).") } ?? String(localized: "Added."))
             }
@@ -456,27 +458,21 @@ struct BacklogNewView: View {
 private struct StartKindButtons: View {
     let lead: LocalizedStringKey
     let primary: StartKind
-    let start: (StartKind) -> Void
+    let start: (StartKind, StartModels) -> Void
 
     var body: some View {
         HStack(spacing: 10) {
             Text(lead).foregroundStyle(TUIStyle.dim)
-            button(.codex, "CX Start")
-            button(.claude, "CC Start")
-            button(.pair, "Pair Start")
+            button(.codex)
+            button(.claude)
+            button(.pair)
         }
         .fixedSize()
     }
 
-    @ViewBuilder
-    private func button(_ kind: StartKind, _ title: String.LocalizationValue) -> some View {
-        let label = String(localized: title)
-        if kind == primary {
-            TUIButton(verbatim: "⌘↩ " + label, primary: true) { start(kind) }
-                .keyboardShortcut(.return, modifiers: .command)
-        } else {
-            TUIButton(verbatim: label) { start(kind) }
-        }
+    /// Hover for the model menu; a click (or ⌘↩) uses the default model.
+    private func button(_ kind: StartKind) -> some View {
+        TUIStartButton(kind: kind, primary: kind == primary, shortcut: kind == primary) { start(kind, $0) }
     }
 }
 

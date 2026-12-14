@@ -8,6 +8,10 @@ struct AssistantCard: View {
     @ObservedObject private var backlog = BacklogStore.shared
     @AppStorage(BacklogStart.commandKey) private var startCommand = BacklogStart.defaultCommand
     @AppStorage(BacklogStart.codexCommandKey) private var codexCommand = BacklogStart.defaultCodexCommand
+    @AppStorage(BacklogStart.claudeModelListKey) private var claudeModels = BacklogStart.seedModelList(.claude)
+    @AppStorage(BacklogStart.codexModelListKey) private var codexModels = BacklogStart.seedModelList(.codex)
+    @AppStorage(BacklogStart.claudeDefaultModelKey) private var claudeDefault = BacklogStart.seedDefaultModel(.claude)
+    @AppStorage(BacklogStart.codexDefaultModelKey) private var codexDefault = BacklogStart.seedDefaultModel(.codex)
 
     var body: some View {
         SettingsCard("Assistant",
@@ -54,6 +58,12 @@ struct AssistantCard: View {
                     .frame(width: 160)
             }
             SettingsDivider()
+            SettingsRow("Models for CC Start",
+                        subtitle: "Exact model IDs (as cc-switch lists them), each with a note on when to use it. Rest the pointer on CC Start or Pair Start to pick one; a plain click uses the default. Glint adds --model to the command.") {
+                defaultPicker(list: claudeModels, selection: $claudeDefault)
+            }
+            StartModelListEditor(text: $claudeModels, placeholder: "claude-opus-5-5")
+            SettingsDivider()
             SettingsRow("Command for CX Start",
                         subtitle: "CX Start runs this with the prompt instead, e.g. codex, cx. Glint adds --no-daemon, or it can't see Codex's status. Leave empty to copy the prompt instead.") {
                 TextField("", text: $codexCommand, prompt: Text("Copy only"))
@@ -61,8 +71,31 @@ struct AssistantCard: View {
                     .font(.system(.body, design: .monospaced))
                     .frame(width: 160)
             }
+            SettingsDivider()
+            SettingsRow("Models for CX Start",
+                        subtitle: "Rest the pointer on CX Start or Pair Start to pick one; a plain click uses the default. Pair Start passes it to Codex through glint pair run.") {
+                defaultPicker(list: codexModels, selection: $codexDefault)
+            }
+            StartModelListEditor(text: $codexModels, placeholder: "gpt-6.3-astra")
         }
         .onAppear { backlog.reload() }
+    }
+
+    /// Which model a plain click uses. "Not set" = no --model, the
+    /// agent's own setting (how 开工 worked before).
+    private func defaultPicker(list: String, selection: Binding<String>) -> some View {
+        var options = BacklogStart.decodeModels(list)
+        let current = selection.wrappedValue
+        if !current.isEmpty, !options.contains(where: { $0.model == current }) {
+            options.append(StartModelOption(model: current, note: ""))
+        }
+        return HStack(spacing: 6) {
+            Text("Default").font(.system(size: 11)).foregroundStyle(Theme.text3)
+            GlintDropdown(selection: selection,
+                          items: [(value: "", label: String(localized: "Not set"))]
+                            + options.map { (value: $0.model, label: $0.model) },
+                          listWidth: 220)
+        }
     }
 
     private static func label(_ placement: AssistantPlacement) -> String {
@@ -71,5 +104,71 @@ struct AssistantCard: View {
         case .aboveBots: String(localized: "Below workspaces, above bots")
         case .bottom: String(localized: "At the bottom, below bots")
         }
+    }
+}
+
+/// Fork: the model list under a start command: one row per model, the
+/// exact ID and a note, in the order the hover menu shows them.
+private struct StartModelListEditor: View {
+    @Binding var text: String
+    let placeholder: String
+
+    private struct Row: Identifiable {
+        let id = UUID()
+        var model: String
+        var note: String
+    }
+
+    @State private var rows: [Row] = []
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach($rows) { $row in
+                HStack(spacing: 8) {
+                    TextField("", text: $row.model, prompt: Text(verbatim: placeholder))
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(.body, design: .monospaced))
+                    TextField("", text: $row.note, prompt: Text("Note, e.g. light tasks"))
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 170)
+                    Button {
+                        rows.removeAll { $0.id == row.id }
+                    } label: {
+                        Image(systemName: "minus.circle")
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Theme.text3)
+                    .help("Remove")
+                }
+            }
+            Button {
+                rows.append(Row(model: "", note: ""))
+            } label: {
+                Label("Add Model", systemImage: "plus")
+                    .font(.system(size: 12))
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(Theme.text2)
+        }
+        .padding(.horizontal, 14)
+        .padding(.bottom, 11)
+        .onAppear { load() }
+        .onChange(of: rows.map { [$0.model, $0.note] }) { _, _ in save() }
+    }
+
+    private func load() {
+        let options = (try? JSONDecoder().decode([StartModelOption].self, from: Data(text.utf8))) ?? []
+        rows = options.map { Row(model: $0.model, note: $0.note) }
+    }
+
+    /// Rows still without an ID stay on screen but aren't saved.
+    private func save() {
+        let options = rows.compactMap { row -> StartModelOption? in
+            let model = row.model.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !model.isEmpty else { return nil }
+            return StartModelOption(model: model, note: row.note.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        let encoded = BacklogStart.encodeModels(options)
+        if encoded != text { text = encoded }
     }
 }

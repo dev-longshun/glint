@@ -316,7 +316,8 @@ private struct MapTodoCard: View {
         loadedPrompt = body
     }
 
-    private func start(_ item: BacklogItem, confirmWaiting: Int? = nil, kind: StartKind = .claude) {
+    private func start(_ item: BacklogItem, confirmWaiting: Int? = nil, kind: StartKind = .claude,
+                       models: StartModels = StartModels()) {
         if let number = confirmWaiting {
             let alert = NSAlert()
             alert.messageText = String(localized: "#\(number) isn't finished yet")
@@ -325,7 +326,7 @@ private struct MapTodoCard: View {
             alert.addButton(withTitle: String(localized: "Cancel"))
             guard alert.runModal() == .alertFirstButtonReturn else { return }
         }
-        if let id = BacklogActions.requestStart(item, store: store, kind: kind) {
+        if let id = BacklogActions.requestStart(item, store: store, kind: kind, models: models) {
             store.revealWorkspaceInMainWindow(id)
         }
     }
@@ -365,14 +366,11 @@ private struct MapTodoCard: View {
             inboxButton
             let waiting: Int? = { if case let .waiting(number) = phase { return number } else { return nil } }()
             let primary: StartKind? = waiting == nil ? StartKind.primary(for: item) : nil
-            TUIButton("CX Start", primary: primary == .codex) {
-                act { start($1, confirmWaiting: waiting, kind: .codex) }
-            }
-            TUIButton("CC Start", primary: primary == .claude) {
-                act { start($1, confirmWaiting: waiting, kind: .claude) }
-            }
-            TUIButton("Pair Start", primary: primary == .pair) {
-                act { start($1, confirmWaiting: waiting, kind: .pair) }
+            // Hover one to pick the model; a plain click uses the default.
+            ForEach([StartKind.codex, .claude, .pair], id: \.self) { kind in
+                TUIStartButton(kind: kind, primary: primary == kind) { models in
+                    act { start($1, confirmWaiting: waiting, kind: kind, models: models) }
+                }
             }
         case .doing:
             TUIButton("Done") { act { $0.markDone($1) } }
