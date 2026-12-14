@@ -55,6 +55,23 @@ final class PairStartTests: XCTestCase {
         XCTAssertFalse(prompt.contains("glint pane send"), "Codex isn't driven by typing into a pane any more")
     }
 
+    func testPairRunProbesTheLiveLockWithoutTakingIt() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("pair-lock-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let run = PairRun(number: 7, backlogDirectory: dir)
+        XCTAssertTrue(run.prepare(project: dir.path, fresh: true))
+        XCTAssertFalse(run.isRunning)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: run.lockFile.path))
+        let fd = open(run.lockFile.path, O_CREAT | O_RDWR, 0o600)
+        guard fd >= 0 else { return XCTFail("open lock") }
+        XCTAssertFalse(run.isRunning)
+        XCTAssertEqual(flock(fd, LOCK_EX | LOCK_NB), 0)
+        XCTAssertTrue(run.isRunning)
+        XCTAssertTrue(run.isRunning, "polling must not release the CLI's lock")
+        close(fd)
+        XCTAssertFalse(run.isRunning, "an abrupt exit leaves a file, not a live round")
+    }
+
     func testPairRunFilesForTheCLI() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("pairrun-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }

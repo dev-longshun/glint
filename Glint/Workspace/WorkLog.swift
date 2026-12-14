@@ -192,6 +192,11 @@ extension WorkspaceStore {
     /// Called from the 30-second fallback timer, whether or not Glint is
     /// the active app.
     func workLogTick(now: Date = Date()) {
-        WorkLogTracker.shared.tick(working: WorkLogTracker.workingWorkspaces(paneAgentState, now: now), now: now)
+        WorkLogTracker.shared.tick(working: workingWorkspaceIDs(now: now), now: now)
+    }
+
+    func workingWorkspaceIDs(now: Date) -> Set<UUID> {
+        // Live locks don't go stale like hooks do during a long, quiet build.
+        WorkLogTracker.workingWorkspaces(paneAgentState, now: now).union(activity.pairWorkers.keys)
     }
 }

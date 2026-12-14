@@ -561,6 +561,75 @@ final class BacklogTests: XCTestCase {
         }
     }
 
+    func testPairWorkerDrivesWorkspaceUntilBothAgentsStop() throws {
+        let dir = try directory()
+        let url = dir.appendingPathComponent("020-pair.md")
+        try Data(mapped(20, status: "待办").utf8).write(to: url)
+        let backlog = BacklogStore(directory: dir)
+        backlog.reload()
+        let store = WorkspaceStore(activity: PaneActivityStore())
+        store.workspaces = []
+        let id = try backlog.startPair(XCTUnwrap(backlog.item(id: url.lastPathComponent)), in: store).get()
+        let ws = try XCTUnwrap(store.selectedWorkspace)
+        let tab = try XCTUnwrap(ws.selectedTab)
+        let left = WorkspaceStore.WorkspacePaneKey(workspace: id, pane: PairStart.logPane)
+        let right = WorkspaceStore.WorkspacePaneKey(workspace: id, pane: PairStart.reviewerPane)
+        let registry = PairRegistry(directory: dir)
+        let run = try XCTUnwrap(registry.run(for: id))
+        XCTAssertEqual(run.number, 20)
+        let fd = open(run.lockFile.path, O_CREAT | O_RDWR, 0o600)
+        guard fd >= 0 else { return XCTFail("open lock") }
+        defer { close(fd) }
+        XCTAssertEqual(flock(fd, LOCK_EX | LOCK_NB), 0)
+        try Data("1".utf8).write(to: run.roundFile)
+        store.refreshPairWorkers(registry: registry)
+        let start = try XCTUnwrap(store.agentSummary(for: ws)?.since)
+        for status: PaneAgentStatus in [.idle, .justCompleted, .needsReply, .failed, .needsPermission, .thinking] {
+            store.paneAgentState[right] = .init(kind: .claude, status: status, updatedAt: Date())
+            store.refreshPairWorkers(registry: registry)
+            XCTAssertEqual(store.workingWorkspaceIDs(now: Date()), [id])
+            XCTAssertEqual(store.agentSummary(for: ws)?.since, start)
+            XCTAssertEqual(store.agentStatusSummary(for: ws), .tool)
+            XCTAssertEqual(store.tabAgentStatus(tab, in: ws), .tool)
+            XCTAssertEqual(store.attentionRank(for: ws), PaneAgentStatus.sinkAttentionRank)
+            guard case .codex = store.iconKind(for: ws) else { return XCTFail("wrong workspace icon") }
+        }
+        XCTAssertNil(store.paneAgentState[left], "worker must not create a hook session")
+        XCTAssertEqual(store.workspacePaneSummary(ws).count, 2)
+        let log = try XCTUnwrap(store.controlListPanes().first { $0["pane"] as? String == WorkspaceStore.paneHandle(left) })
+        XCTAssertEqual(log["agentKind"] as? String, "codex")
+        XCTAssertEqual(log["agent"] as? String, "tool")
+        XCTAssertEqual(log["agentSince"] as? String, ISO8601DateFormatter().string(from: start))
+        let remote = try XCTUnwrap(store.webRemoteWorkspacePayload().first?["panes"] as? [[String: Any]])
+        XCTAssertEqual(remote.first?["agent"] as? String, "tool")
+        XCTAssertTrue(store.lidAwakePanes().contains { $0.agentAlive && $0.status == .tool })
+        XCTAssertEqual(backlog.capacity.doing, 1)
+
+        XCTAssertEqual(flock(fd, LOCK_UN), 0)
+        store.refreshPairWorkers(registry: registry)
+        XCTAssertEqual(store.agentStatusSummary(for: ws), .thinking)
+        guard case .claude = store.iconKind(for: ws) else { return XCTFail("reviewer still working") }
+        store.paneAgentState[right]?.status = .needsReply
+        XCTAssertEqual(store.agentStatusSummary(for: ws), .needsReply)
+        XCTAssertEqual(store.attentionRank(for: ws), PaneAgentStatus.needsReply.attentionRank)
+        XCTAssertTrue(store.workingWorkspaceIDs(now: Date()).isEmpty)
+        XCTAssertTrue(registry.isActive(id), "waiting pair must remain protected from hibernation")
+        XCTAssertFalse(store.controlListPanes().contains { $0["agentKind"] as? String == "codex" })
+        XCTAssertEqual(backlog.capacity.doing, 1)
+
+        // A follow-up round takes over from the waiting reviewer, even if
+        // the app missed the gap between the two rounds.
+        XCTAssertEqual(flock(fd, LOCK_EX | LOCK_NB), 0)
+        try Data("2".utf8).write(to: run.roundFile, options: .atomic)
+        try FileManager.default.setAttributes([.modificationDate: start.addingTimeInterval(60)],
+                                              ofItemAtPath: run.roundFile.path)
+        store.refreshPairWorkers(registry: registry)
+        XCTAssertGreaterThan(try XCTUnwrap(store.agentSummary(for: ws)?.since), start)
+        store.workspaces = []
+        store.refreshPairWorkers(registry: registry)
+        XCTAssertTrue(store.activity.pairWorkers.isEmpty)
+    }
+
     func testUnparkPairRestoresBothPanesWithoutResettingCodexRun() throws {
         let dir = try directory()
         let url = dir.appendingPathComponent("020-pair.md")
