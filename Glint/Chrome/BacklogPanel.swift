@@ -252,6 +252,10 @@ struct BacklogRow: View {
     let expanded: Bool
     let toggleExpanded: () -> Void
     @State private var hovering = false
+    /// One of this row's start buttons has its model menu up. The row keeps
+    /// showing its buttons meanwhile: the pointer leaves the row on its way
+    /// to the menu, and hiding the button would take the menu with it.
+    @State private var startMenuOpen = false
 
     private var workspace: Workspace? {
         item.workspace.flatMap { id in store.workspaces.first { $0.id == id && !$0.archived } }
@@ -295,6 +299,7 @@ struct BacklogRow: View {
         }
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
+        .environment(\.startMenuOpenChanged) { startMenuOpen = $0 }
         .onTapGesture {
             if item.status == .review { BacklogReviewState.shared.open(item, mode: .review) }
             else { toggleExpanded() }
@@ -324,7 +329,7 @@ struct BacklogRow: View {
             Spacer(minLength: 0)
         }
         .overlay(alignment: .trailing) {
-            if hovering && !expanded {
+            if (hovering || startMenuOpen) && !expanded {
                 HStack(spacing: 6) { actions }
                     .padding(.leading, 8)
                     .background(ZStack { Theme.bgPane; tint })
@@ -792,10 +797,8 @@ struct TUIStartButton: View {
     @Environment(\.tuiStyle) private var tui
     @AppStorage(BacklogStart.claudeModelListKey) private var claudeModels = BacklogStart.seedModelList(.claude)
     @AppStorage(BacklogStart.codexModelListKey) private var codexModels = BacklogStart.seedModelList(.codex)
-    @State private var menuOpen = false
-    @State private var overButton = false
-    @State private var overMenu = false
-    @State private var hoverToken = 0
+    @StateObject private var menu = StartMenuPanel()
+    @Environment(\.startMenuOpenChanged) private var menuOpenChanged
 
     static func title(_ kind: StartKind) -> String {
         switch kind {
@@ -818,20 +821,19 @@ struct TUIStartButton: View {
     var body: some View {
         let label = (shortcut ? "⌘↩ " : "") + Self.title(kind)
         let button = TUIButton(verbatim: label, primary: primary) {
-            menuOpen = false
+            menu.close()
             start(StartModels())
         }
-        .onHover { overButton = $0; hoverChanged() }
-        .popover(isPresented: $menuOpen, arrowEdge: .bottom) {
-            StartModelMenu(kind: kind) { models in
-                menuOpen = false
-                // After the popover goes: starting may put up an alert.
-                DispatchQueue.main.async { start(models) }
+        .background(StartMenuAnchor(panel: menu))
+        .onHover { inside in
+            if inside, hasMenu {
+                menu.pointerEntered { menuContent }
+            } else if !inside {
+                menu.pointerLeft()
             }
-            .font(tui.font)
-            .environment(\.tuiStyle, tui)
-            .onHover { overMenu = $0; hoverChanged() }
         }
+        .onDisappear { menu.close() }
+        .onChange(of: menu.isOpen) { _, open in menuOpenChanged?(open) }
         if shortcut {
             button.keyboardShortcut(.return, modifiers: .command)
         } else {
@@ -839,21 +841,194 @@ struct TUIStartButton: View {
         }
     }
 
-    /// Opens after a short rest on the button, closes a moment after the
-    /// pointer has left both the button and the menu.
-    private func hoverChanged() {
-        hoverToken += 1
-        let token = hoverToken
-        let want = (overButton || overMenu) && hasMenu
-        guard want != menuOpen else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + (want ? 0.3 : 0.25)) {
-            guard token == hoverToken else { return }
-            menuOpen = (overButton || overMenu) && hasMenu
+    private var menuContent: AnyView {
+        let start = self.start
+        let menu = self.menu
+        return AnyView(
+            StartModelMenu(kind: kind) { models in
+                menu.close()
+                // After the menu goes: starting may put up an alert.
+                DispatchQueue.main.async { start(models) }
+            }
+            .font(tui.font)
+            .environment(\.tuiStyle, tui)
+            .clipShape(RoundedRectangle(cornerRadius: 6))
+            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(TUIStyle.dimmer.opacity(0.6)))
+        )
+    }
+}
+
+/// Fork: the model menu under a start button, in its own borderless child
+/// window. Not a SwiftUI `.popover`: an NSPopover is transient, so the first
+/// click on the start button while it was up only dismissed it (a plain
+/// click never started), and its hover tracking lost the pointer in the gap
+/// between button and menu. Here the pointer position is polled instead:
+/// the button, the menu and the strip between them all count as inside,
+/// and the menu closes a moment after the pointer has left all three.
+@MainActor
+final class StartMenuPanel: ObservableObject {
+    static let openDelay: TimeInterval = 0.3
+    static let closeDelay: TimeInterval = 0.45
+    /// Gap between the button and the menu.
+    static let gap: CGFloat = 4
+    /// Only one menu at a time across all start buttons.
+    private static weak var current: StartMenuPanel?
+
+    weak var anchor: NSView?
+    private var panel: NSPanel?
+    private var openWork: DispatchWorkItem?
+    private var poll: Timer?
+    private var outsideSince: Date?
+
+    @Published private(set) var isOpen = false
+
+    func pointerEntered(_ content: @escaping () -> AnyView) {
+        outsideSince = nil
+        guard !isOpen else { return }
+        openWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.pointerOnButton else { return }
+            self.open(content())
+        }
+        openWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.openDelay, execute: work)
+    }
+
+    /// The poll decides when an open menu goes; this only stops a pending open.
+    func pointerLeft() {
+        openWork?.cancel()
+        openWork = nil
+    }
+
+    func close() {
+        openWork?.cancel()
+        openWork = nil
+        poll?.invalidate()
+        poll = nil
+        outsideSince = nil
+        if let panel {
+            panel.parent?.removeChildWindow(panel)
+            panel.orderOut(nil)
+        }
+        panel = nil
+        if isOpen { isOpen = false }
+        if Self.current === self { Self.current = nil }
+    }
+
+    private var buttonRect: NSRect? {
+        guard let anchor, let window = anchor.window else { return nil }
+        return window.convertToScreen(anchor.convert(anchor.bounds, to: nil))
+    }
+
+    private var pointerOnButton: Bool {
+        guard let rect = buttonRect else { return false }
+        return rect.insetBy(dx: -2, dy: -2).contains(NSEvent.mouseLocation)
+    }
+
+    private func open(_ content: AnyView) {
+        guard let anchor, let window = anchor.window, let button = buttonRect else { return }
+        if let other = Self.current, other !== self { other.close() }
+        let host = StartMenuHostingView(rootView: content)
+        let size = host.fittingSize
+        host.frame = NSRect(origin: .zero, size: size)
+        let panel = NSPanel(contentRect: NSRect(origin: .zero, size: size),
+                            styleMask: [.borderless, .nonactivatingPanel],
+                            backing: .buffered, defer: false)
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
+        panel.isReleasedWhenClosed = false
+        panel.hidesOnDeactivate = true
+        panel.becomesKeyOnlyIfNeeded = true
+        panel.contentView = host
+        panel.setFrameOrigin(Self.origin(for: size, under: button, screen: window.screen ?? NSScreen.main))
+        window.addChildWindow(panel, ordered: .above)
+        panel.orderFront(nil)
+        self.panel = panel
+        isOpen = true
+        Self.current = self
+        outsideSince = nil
+        let timer = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.tick() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        poll = timer
+    }
+
+    /// Below the button, left edges lined up; above it when there's no room
+    /// below; kept on screen sideways.
+    static func origin(for size: NSSize, under button: NSRect, screen: NSScreen?) -> NSPoint {
+        let visible = screen?.visibleFrame ?? .infinite
+        var y = button.minY - gap - size.height
+        if y < visible.minY { y = button.maxY + gap }
+        var x = button.minX
+        if x + size.width > visible.maxX { x = visible.maxX - size.width }
+        x = max(x, visible.minX)
+        return NSPoint(x: x, y: y)
+    }
+
+    /// True when the pointer is over the button, the menu, or the strip
+    /// between them (as wide as the narrower of the two, padded).
+    static func keepsOpen(pointer: NSPoint, button: NSRect, menu: NSRect) -> Bool {
+        if button.insetBy(dx: -6, dy: -6).contains(pointer) { return true }
+        if menu.insetBy(dx: -8, dy: -8).contains(pointer) { return true }
+        let left = max(button.minX, menu.minX) - 12
+        let right = min(button.maxX, menu.maxX) + 12
+        let bottom = min(button.maxY, menu.maxY)
+        let top = max(button.minY, menu.minY)
+        let strip = NSRect(x: left, y: min(bottom, top), width: max(0, right - left), height: abs(top - bottom))
+        return strip.contains(pointer)
+    }
+
+    private func tick() {
+        guard let panel, let button = buttonRect, anchor?.window?.isVisible == true, NSApp.isActive else {
+            close()
+            return
+        }
+        if Self.keepsOpen(pointer: NSEvent.mouseLocation, button: button, menu: panel.frame) {
+            outsideSince = nil
+        } else if let since = outsideSince {
+            if Date().timeIntervalSince(since) >= Self.closeDelay { close() }
+        } else {
+            outsideSince = Date()
         }
     }
 }
 
-/// The popover under a start button.
+/// Tells the view around a start button (a backlog row) when its model menu
+/// opens or closes.
+private struct StartMenuOpenChangedKey: EnvironmentKey {
+    static let defaultValue: ((Bool) -> Void)? = nil
+}
+
+extension EnvironmentValues {
+    var startMenuOpenChanged: ((Bool) -> Void)? {
+        get { self[StartMenuOpenChangedKey.self] }
+        set { self[StartMenuOpenChangedKey.self] = newValue }
+    }
+}
+
+/// Clicks land on the first try although the menu's window never becomes key.
+private final class StartMenuHostingView: NSHostingView<AnyView> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
+/// Hands the start button's NSView to its menu, to place the menu on screen.
+private struct StartMenuAnchor: NSViewRepresentable {
+    let panel: StartMenuPanel
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        panel.anchor = view
+        return view
+    }
+
+    func updateNSView(_ view: NSView, context: Context) {
+        panel.anchor = view
+    }
+}
+
+/// The menu under a start button.
 private struct StartModelMenu: View {
     let kind: StartKind
     let start: (StartModels) -> Void
