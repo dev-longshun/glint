@@ -615,7 +615,9 @@ private func run() throws {
         return
     }
     if args.first == "provider" {
-        try ProviderCommand.run(Array(args.dropFirst()))
+        do { try ProviderCommand.run(Array(args.dropFirst())) }
+        catch let error as TaskProviderError { throw CLIError(error.cliDescription) }
+        catch { throw CLIError("Provider launch failed. Check the provider configuration. / 中转站启动失败，请检查中转站配置。") }
         return
     }
     if args.first == "pair" {

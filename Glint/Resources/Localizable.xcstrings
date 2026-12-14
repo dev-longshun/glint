@@ -11538,23 +11538,6 @@
         }
       }
     },
-    "This launch command cannot be isolated. Use claude or codex with arguments, or a simple alias.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This launch command cannot be isolated. Use claude or codex with arguments, or a simple alias."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "无法隔离这条启动命令。请使用 claude、codex 加参数，或指向它们的简单别名。"
-          }
-        }
-      }
-    },
     "Use current configuration": {
       "extractionState": "manual",
       "localizations": {
@@ -11738,6 +11721,57 @@
           "stringUnit": {
             "state": "translated",
             "value": "已勾选的中转站已在 CC Switch 中删除。请选择其他中转站或沿用当前配置。"
+          }
+        }
+      }
+    },
+    "This launch command cannot be isolated. Use claude/codex, a simple alias, or a single-command function forwarding \"$@\".": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This launch command cannot be isolated. Use claude/codex, a simple alias, or a single-command function forwarding \"$@\"."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法隔离此启动命令。请使用 claude/codex、简单别名，或以 \"$@\" 转发参数的单命令函数。"
+          }
+        }
+      }
+    },
+    "Provider command resolution timed out after 10 seconds. Check your zsh startup files.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Provider command resolution timed out after 10 seconds. Check your zsh startup files."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "中转站命令解析超过 10 秒。请检查 zsh 启动文件。"
+          }
+        }
+      }
+    },
+    "Cannot resolve the provider launch command. Check your zsh startup files and PATH.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cannot resolve the provider launch command. Check your zsh startup files and PATH."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法解析中转站启动命令。请检查 zsh 启动文件和 PATH。"
           }
         }
       }

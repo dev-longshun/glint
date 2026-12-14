@@ -46,7 +46,7 @@ struct TaskProviderBinding: Codable, Equatable {
 }
 
 enum TaskProviderError: LocalizedError {
-    case database, missing, invalidConfiguration, changed, invalidBinding, credentials, command
+    case database, missing, invalidConfiguration, changed, invalidBinding, credentials, command, resolverTimeout, resolverFailed
 
     var errorDescription: String? {
         switch self {
@@ -56,7 +56,24 @@ enum TaskProviderError: LocalizedError {
         case .changed: return String(localized: "The provider endpoint or header configuration changed. Start a new task to use it.")
         case .invalidBinding: return String(localized: "The task provider binding is missing or invalid.")
         case .credentials: return String(localized: "The selected provider has no usable credentials.")
-        case .command: return String(localized: "This launch command cannot be isolated. Use claude or codex with arguments, or a simple alias.")
+        case .resolverTimeout: return String(localized: "Provider command resolution timed out after 10 seconds. Check your zsh startup files.")
+        case .resolverFailed: return String(localized: "Cannot resolve the provider launch command. Check your zsh startup files and PATH.")
+        case .command: return String(localized: "This launch command cannot be isolated. Use claude/codex, a simple alias, or a single-command function forwarding \"$@\".")
+        }
+    }
+
+    /// The standalone CLI may not have the app's localization bundle.
+    var cliDescription: String {
+        switch self {
+        case .database: return "Cannot read the CC Switch provider database. / 无法读取 CC Switch 中转站数据库。"
+        case .missing: return "The selected CC Switch provider no longer exists. / 所选 CC Switch 中转站已被删除。"
+        case .invalidConfiguration: return "The provider configuration is invalid or unsupported. / 中转站配置无效或不受支持。"
+        case .changed: return "The provider endpoint or headers changed; start a new task. / 中转站地址或请求头配置已变更，请重新开工。"
+        case .invalidBinding: return "The task provider binding is missing or invalid. / 任务中转站绑定缺失或无效。"
+        case .credentials: return "The selected provider has no usable credentials. / 所选中转站没有可用凭据。"
+        case .command: return "Cannot isolate this command. Use claude/codex, a simple alias, or a single-command function forwarding \"$@\". / 无法隔离此命令；请使用 claude/codex、简单别名，或以 \"$@\" 转发参数的单命令函数。"
+        case .resolverTimeout: return "Provider command resolution timed out after 10 seconds; resolver terminated. Check zsh startup files. / 中转站命令解析超过 10 秒，解析进程已终止；请检查 zsh 启动文件。"
+        case .resolverFailed: return "Cannot resolve the provider launch command. Check zsh startup files and PATH. / 无法解析中转站启动命令，请检查 zsh 启动文件和 PATH。"
         }
     }
 }

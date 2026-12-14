@@ -1,6 +1,13 @@
 #!/usr/bin/env python3
-"""Exercise the shipped CLI as a subprocess against a real Unix socket."""
+"""Exercise the shipped CLI against a real Unix socket and controlling PTY."""
 import json
+import base64
+import errno
+import pty
+import select
+import signal
+import sqlite3
+import time
 import os
 from pathlib import Path
 import socket
@@ -307,6 +314,215 @@ class CLITests(unittest.TestCase):
                                 capture_output=True, text=True, timeout=5)
         self.assertEqual(result.returncode, 1)
         self.assertEqual(os.readlink(link), '/missing/other-command')
+
+
+
+class ProviderPTYTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix='glint-provider-pty-', dir='/tmp')
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.bin = self.root / 'bin'
+        self.bin.mkdir()
+        for app in ('claude', 'codex'):
+            executable = self.bin / app
+            executable.write_text('#!/bin/sh\nexit 99\n')
+            executable.chmod(0o700)
+        self.rc = self.root / '.zshrc'
+        self.rc.write_text("""
+export PATH="$HOME/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+alias cx='command codex --dangerously-bypass-approvals-and-sandbox'
+alias codex='codex --dangerously-bypass-approvals-and-sandbox'
+cc () { claude --dangerously-skip-permissions "$@" }
+""")
+        database = self.root / '.cc-switch' / 'cc-switch.db'
+        database.parent.mkdir()
+        with sqlite3.connect(database) as db:
+            db.execute('CREATE TABLE providers(id TEXT,app_type TEXT,name TEXT,settings_config TEXT,sort_index INTEGER)')
+            for app in ('claude', 'codex'):
+                settings = {'env': {'ANTHROPIC_AUTH_TOKEN': 'fake-pty-key', 'ANTHROPIC_BASE_URL': 'https://relay.example.test'}} if app == 'claude' else {
+                    'auth': {'OPENAI_API_KEY': 'fake-pty-key'},
+                    'config': 'model_provider="fixture"\n[model_providers.fixture]\nbase_url="https://relay.example.test/v1"\nwire_api="responses"\n'}
+                db.execute('INSERT INTO providers VALUES(?,?,?,?,0)', ('fixture', app, 'PTY fixture', json.dumps(settings)))
+        self.env = {'HOME': str(self.root), 'CFFIXED_USER_HOME': str(self.root), 'ZDOTDIR': str(self.root),
+                    'PATH': str(self.bin) + ':/usr/bin:/bin:/usr/sbin:/sbin', 'TERM': 'xterm-256color',
+                    'LLVM_PROFILE_FILE': str(self.root / 'cli-%p.profraw')}
+
+    def run_pty(self, args, timeout=10, send_input=False, environment=None):
+        # forkpty gives the CLI a *controlling* terminal and foreground process
+        # group; merely attaching subprocess stdio to openpty misses this bug.
+        start = time.monotonic()
+        pid, master = pty.fork()
+        if pid == 0:
+            os.chdir(self.root)
+            os.execve(str(BINARY), [str(BINARY), *args], environment or self.env)
+        output = bytearray()
+        status = None
+        sent = False
+        try:
+            while time.monotonic() - start < timeout:
+                if select.select([master], [], [], 0.05)[0]:
+                    try:
+                        chunk = os.read(master, 65536)
+                    except OSError as error:
+                        if error.errno != errno.EIO: raise
+                        chunk = b''
+                    output.extend(chunk)
+                if send_input and not sent and b'AGENT_READY' in output:
+                    os.write(master, b'tty-input\n')
+                    sent = True
+                if status is None:
+                    waited, value = os.waitpid(pid, os.WNOHANG)
+                    if waited == pid: status = value
+                if status is not None:
+                    # Drain the final writes even when the child already exited.
+                    while select.select([master], [], [], 0)[0]:
+                        try: chunk = os.read(master, 65536)
+                        except OSError as error:
+                            if error.errno != errno.EIO: raise
+                            break
+                        if not chunk: break
+                        output.extend(chunk)
+                    return os.waitstatus_to_exitcode(status), output.decode(), time.monotonic() - start, pid
+            self.fail('PTY child did not finish within %ss: %s' % (timeout, output.decode()))
+        finally:
+            if status is None:
+                os.killpg(pid, signal.SIGKILL)
+                os.waitpid(pid, 0)
+            os.close(master)
+
+    def dry_run(self, app, command, **kwargs):
+        return self.run_pty(['provider', 'dry-run', app, 'fixture', '--command', command, '--', 'hi'], **kwargs)
+
+    def test_cx_nested_and_self_aliases_with_controlling_tty(self):
+        code, output, elapsed, _ = self.dry_run('codex', 'cx --no-daemon --model gpt-6.3-astra')
+        self.assertEqual(code, 0, output)
+        self.assertLess(elapsed, 10)
+        report = json.loads(output)
+        self.assertEqual(report['executable'], str(self.bin / 'codex'))
+        args = report['arguments']
+        self.assertEqual(args.count('--dangerously-bypass-approvals-and-sandbox'), 1)
+        self.assertIn('--no-daemon', args)
+        self.assertEqual(args[args.index('--model') + 1], 'gpt-6.3-astra')
+        self.assertIn('hi', args)
+        self.assertNotIn('fake-pty-key', output)
+        self.assertNotIn('command', args)
+
+    def test_cc_forwarding_function_with_controlling_tty(self):
+        code, output, elapsed, _ = self.dry_run('claude', 'cc --model opus')
+        self.assertEqual(code, 0, output)
+        self.assertLess(elapsed, 10)
+        report = json.loads(output)
+        self.assertEqual(report['executable'], str(self.bin / 'claude'))
+        self.assertEqual(report['arguments'][:4], ['--dangerously-skip-permissions', '--model', 'opus', 'hi'])
+        self.assertNotIn('fake-pty-key', output)
+
+    def test_prefixes_alias_chain_and_quoted_function_argument(self):
+        with self.rc.open('a') as rc:
+            rc.write("""
+alias wrapped='nocorrect noglob builtin command cx --extra-flag'
+quoted () { command claude --append-system-prompt 'two words' "$@" }
+""")
+        code, output, _, _ = self.dry_run('codex', 'wrapped --model example')
+        self.assertEqual(code, 0, output)
+        args = json.loads(output)['arguments']
+        self.assertIn('--extra-flag', args)
+        self.assertEqual(args.count('--dangerously-bypass-approvals-and-sandbox'), 1)
+        for prefix in ('nocorrect', 'noglob', 'builtin', 'command', 'cx'):
+            self.assertNotIn(prefix, args)
+        code, output, _, _ = self.dry_run('claude', 'quoted --model opus')
+        self.assertEqual(code, 0, output)
+        self.assertIn('two words', json.loads(output)['arguments'])
+        # Bare executable names must also respect their configured aliases.
+        code, output, _, _ = self.dry_run('codex', 'codex --model example')
+        self.assertEqual(code, 0, output)
+        self.assertEqual(json.loads(output)['arguments'].count('--dangerously-bypass-approvals-and-sandbox'), 1)
+
+    def test_complex_functions_and_alias_cycles_fail_without_execution(self):
+        with self.rc.open('a') as rc:
+            rc.write("""
+bad () { touch "$HOME/function-executed"; claude "$@" }
+substitution () { claude "$(touch "$HOME/function-executed")" "$@" }
+alias cyclea='cycleb'
+alias cycleb='cyclea'
+""")
+        for command in ('bad', 'substitution', 'cyclea', 'cc | cat', 'cc; echo unsafe'):
+            with self.subTest(command=command):
+                code, output, _, _ = self.dry_run('claude', command)
+                self.assertNotEqual(code, 0, output)
+                self.assertIn('Cannot isolate', output)
+                self.assertIn('无法隔离', output)
+        self.assertFalse((self.root / 'function-executed').exists())
+
+    def test_resolver_has_no_tty_and_timeout_kills_startup_jobs(self):
+        self.rc.write_text("""
+print -r -- $$ > "$HOME/resolver.pid"
+[[ ! -t 0 && ! -t 1 && ! -t 2 ]] && print -r -- no-stdio-tty > "$HOME/stdio-check"
+if ( : < /dev/tty ) 2>/dev/null; then
+  print -r -- has-controlling-tty > "$HOME/control-check"
+else
+  print -r -- no-controlling-tty > "$HOME/control-check"
+fi
+sleep 30 &
+print -r -- $! > "$HOME/sleeper.pid"
+wait
+""")
+        code, output, elapsed, _ = self.dry_run('codex', 'cx', timeout=13)
+        self.assertNotEqual(code, 0, output)
+        self.assertGreaterEqual(elapsed, 9.5)
+        self.assertLess(elapsed, 12)
+        self.assertIn('timed out after 10 seconds', output)
+        self.assertIn('超过 10 秒', output)
+        self.assertEqual((self.root / 'stdio-check').read_text().strip(), 'no-stdio-tty')
+        self.assertEqual((self.root / 'control-check').read_text().strip(), 'no-controlling-tty')
+        for name in ('resolver.pid', 'sleeper.pid'):
+            pid = int((self.root / name).read_text())
+            for _ in range(40):
+                try: os.kill(pid, 0)
+                except ProcessLookupError: break
+                time.sleep(0.05)
+            else: self.fail('%s survived resolver timeout' % name)
+
+    def test_stopped_resolver_is_killed_after_timeout(self):
+        self.rc.write_text('print -r -- $$ > "$HOME/resolver.pid"\nkill -STOP $$\n')
+        code, output, elapsed, _ = self.dry_run('codex', 'cx', timeout=13)
+        self.assertNotEqual(code, 0, output)
+        self.assertGreaterEqual(elapsed, 9.5)
+        self.assertLess(elapsed, 12)
+        self.assertIn('timed out after 10 seconds', output)
+        self.assertIn('超过 10 秒', output)
+        with self.assertRaises(ProcessLookupError):
+            os.kill(int((self.root / 'resolver.pid').read_text()), 0)
+
+    def test_execve_preserves_agent_controlling_tty_foreground_group_and_input(self):
+        fake = """import json, os, sys, termios, tty
+before = termios.tcgetattr(0)
+tty.setcbreak(0)
+try:
+    print('AGENT_READY', flush=True)
+    line = sys.stdin.readline().strip()
+finally:
+    termios.tcsetattr(0, termios.TCSANOW, before)
+print('AGENT_RESULT ' + json.dumps({'stdin_tty': os.isatty(0), 'stdout_tty': os.isatty(1),
+      'stderr_tty': os.isatty(2), 'foreground': os.tcgetpgrp(0) == os.getpgrp(),
+      'pid': os.getpid(), 'pgid': os.getpgrp(), 'sid': os.getsid(0), 'input': line}), flush=True)
+"""
+        for app, command in (('codex', 'cx --no-daemon'), ('claude', 'cc')):
+            with self.subTest(app=app):
+                (self.bin / app).write_text('#!' + sys.executable + '\n' + fake)
+                described = subprocess.run([str(BINARY), 'provider', 'describe', app, 'fixture'],
+                                           env=self.env, cwd=self.root, capture_output=True, check=True, timeout=5)
+                env = {**self.env, 'GLINT_TASK_PROVIDER_BINDING': base64.b64encode(described.stdout).decode()}
+                code, output, _, pid = self.run_pty(['provider', 'launch', app, 'fixture', '--command', command, '--'],
+                                                  environment=env, send_input=True)
+                self.assertEqual(code, 0, output)
+                report = json.loads(output.split('AGENT_RESULT ', 1)[1])
+                for key in ('stdin_tty', 'stdout_tty', 'stderr_tty', 'foreground'):
+                    self.assertTrue(report[key], report)
+                for key in ('pid', 'pgid', 'sid'):
+                    self.assertEqual(report[key], pid)
+                self.assertEqual(report['input'], 'tty-input')
+                self.assertNotIn('fake-pty-key', output)
 
 
 if __name__ == '__main__':
