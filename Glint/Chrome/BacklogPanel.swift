@@ -196,7 +196,7 @@ struct BacklogPanel: View {
             drag: drag,
             onDrop: { id, before in
                 // Out of the drop callback first: the write reloads the list.
-                DispatchQueue.main.async { backlog.place(id, in: lane.quadrant, before: before) }
+                DispatchQueue.main.async { BacklogActions.place(id, in: lane.quadrant, before: before, store: store) }
             }
         )
     }
@@ -406,6 +406,8 @@ struct BacklogRow: View {
             TUIButton("Review Prompt", primary: true) {
                 BacklogReviewState.shared.open(item, mode: .review)
             }
+        } else if item.status == .parked {
+            TUIButton("Unpark", primary: true) { BacklogActions.requestUnpark(item, store: store) }
         } else if item.status == .doing || item.reported != nil {
             BacklogProgressButtons(item: item) { action in action(backlog, item) }
             if workspace == nil, item.status == .doing, item.reported == nil {
@@ -417,8 +419,6 @@ struct BacklogRow: View {
             StartKindButtons(primary: StartKind.primary(for: item)) { kind, models in
                 BacklogActions.requestStart(item, store: store, kind: kind, models: models)
             }
-        } else if item.status == .parked {
-            TUIButton("Unpark", primary: true) { backlog.setStatus(item, .todo) }
         }
     }
 
@@ -444,7 +444,7 @@ struct BacklogRow: View {
         Divider()
         Menu("Move to Quadrant") {
             ForEach(BacklogQuadrant.allCases.filter { !inQuadrant || $0 != item.quadrant }, id: \.self) { quadrant in
-                Button(BacklogStyle.title(quadrant)) { backlog.place(item.id, in: quadrant, before: nil) }
+                Button(BacklogStyle.title(quadrant)) { BacklogActions.place(item.id, in: quadrant, before: nil, store: store) }
             }
         }
         if item.canRemoveFromInbox {
@@ -473,6 +473,9 @@ struct BacklogProgressButtons: View {
             if workspace != nil {
                 TUIButton("Done and Close") { perform { $0.markDoneAndCloseWorkspace($1, in: store) } }
             }
+            if item.status == .doing {
+                TUIButton("Park") { perform { BacklogActions.requestPark($1, backlog: $0, store: store) } }
+            }
         }
         .lineLimit(1)
         .minimumScaleFactor(0.7)
@@ -485,7 +488,7 @@ struct BacklogStatusMenu: View {
     let perform: ((BacklogStore, BacklogItem) -> Void) -> Void
 
     var body: some View {
-        if item.reported != nil {
+        if item.reported != nil, item.status != .parked {
             Button("Send Back") { perform { $0.setStatus($1, $1.status) } }
         }
         if item.status == .doing {
@@ -499,12 +502,12 @@ struct BacklogStatusMenu: View {
             Button("Done") { perform { $0.markDone($1) } }
         }
         if item.status == .parked {
-            Button("Unpark") { perform { $0.setStatus($1, .todo) } }
-        } else if !item.status.isClosed, item.status != .doing {
-            Button("Park") { perform { $0.setStatus($1, .parked) } }
+            Button("Unpark") { perform { BacklogActions.requestUnpark($1, store: store) } }
+        } else if !item.status.isClosed {
+            Button("Park") { perform { BacklogActions.requestPark($1, backlog: $0, store: store) } }
         }
         if !item.status.isClosed, item.status != .doing {
-            Button("Drop") { perform { $0.close($1, as: .dropped) } }
+            Button("Drop") { perform { $0.drop($1, in: store) } }
             Button(item.isPair ? "Unmark Deterministic" : "Mark Deterministic") {
                 perform { $0.setPair($1, !$1.isPair) }
             }
@@ -740,6 +743,52 @@ enum BacklogActions {
         return store.workspaces.first { $0.id == id && !$0.archived }
     }
 
+    static func requestPark(_ item: BacklogItem, backlog: BacklogStore, store: WorkspaceStore) {
+        if !backlog.park(item, in: store) {
+            showNotice(String(localized: "Couldn't park this to-do."))
+        }
+    }
+
+    static func place(_ id: String, in quadrant: BacklogQuadrant?, before: String?, store: WorkspaceStore) {
+        let backlog = BacklogStore.shared
+        backlog.reloadIfChanged()
+        if quadrant != nil, let item = backlog.item(id: id), item.status == .parked,
+           !requestUnpark(item, store: store) { return }
+        backlog.place(id, in: quadrant, before: before)
+    }
+
+    @discardableResult
+    static func requestUnpark(_ item: BacklogItem, store: WorkspaceStore) -> Bool {
+        let backlog = BacklogStore.shared
+        var result = backlog.unpark(item, in: store)
+        if result == .atCapacity {
+            guard confirmCapacity(proceedTitle: String(localized: "Resume Anyway")) else { return false }
+            result = backlog.unpark(item, in: store, allowOverCapacity: true)
+        }
+        switch result {
+        case let .restored(id, missingSession):
+            if missingSession {
+                showNotice(String(localized: "No saved session ID for one or more Agent panes. Those panes will open as shells."))
+            }
+            store.revealWorkspaceInMainWindow(id)
+        case let .returnedToTodo(missingWorkspace):
+            if missingWorkspace {
+                showNotice(String(localized: "The saved workspace is unavailable. This to-do is back in To Do."))
+            }
+        case .atCapacity, .failed:
+            showNotice(String(localized: "Couldn't unpark this to-do."))
+            return false
+        }
+        ProjectMapStore.shared.reloadIfChanged()
+        return true
+    }
+
+    private static func showNotice(_ text: String) {
+        let alert = NSAlert()
+        alert.messageText = text
+        alert.runModal()
+    }
+
     /// Returns the new workspace, nil when it didn't start.
     @discardableResult
     static func requestStart(_ item: BacklogItem, store: WorkspaceStore, kind: StartKind = .claude,
@@ -784,7 +833,7 @@ enum BacklogActions {
 
     /// Warn once when starting would break the limits in Settings.
     /// Returns true to go ahead.
-    private static func confirmCapacity() -> Bool {
+    private static func confirmCapacity(proceedTitle: String = String(localized: "Start Anyway")) -> Bool {
         let backlog = BacklogStore.shared
         let cap = backlog.capacity
         guard cap.isFull else { return true }
@@ -796,7 +845,7 @@ enum BacklogActions {
         alert.messageText = String(localized: "\(doing.count) to-dos are already in progress")
         alert.informativeText = lines.joined(separator: "\n") + "\n\n"
             + String(localized: "Limit: \(cap.limits.total) at a time. Change it in Settings → Assistant.")
-        alert.addButton(withTitle: String(localized: "Start Anyway"))
+        alert.addButton(withTitle: proceedTitle)
         alert.addButton(withTitle: String(localized: "Cancel"))
         return alert.runModal() == .alertFirstButtonReturn
     }

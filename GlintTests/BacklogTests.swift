@@ -419,6 +419,173 @@ final class BacklogTests: XCTestCase {
         XCTAssertTrue(store.workspaces.contains { $0.id == keep.id })
     }
 
+    func testParkingLastWorkspacePersistsExactSessionAndReleasesCapacity() throws {
+        let dir = try directory()
+        let url = dir.appendingPathComponent("020-planned.md")
+        try Data(mapped(20, status: "待办").utf8).write(to: url)
+        let backlog = BacklogStore(directory: dir)
+        backlog.reload()
+        XCTAssertTrue(backlog.setLimits(.init(total: 1)))
+        let store = WorkspaceStore(activity: PaneActivityStore())
+        let item = try XCTUnwrap(backlog.item(id: url.lastPathComponent))
+        let id = try backlog.start(item, in: store, launch: "claude", copy: { _ in }).get()
+        let pane = PaneID(value: 0)
+        let key = WorkspaceStore.WorkspacePaneKey(workspace: id, pane: pane)
+        var workspace = try XCTUnwrap(store.selectedWorkspace)
+        workspace.panes[pane]?.lastAgent = "claude"
+        let session = UUID().uuidString
+        workspace.panes[pane]?.sessionIds["claude"] = session
+        workspace.panes[pane]?.startupCommand = "echo must-not-replay"
+        store.workspaces = [workspace]
+        let started = try XCTUnwrap(backlog.item(id: item.id))
+        XCTAssertTrue(backlog.capacity.isFull)
+        XCTAssertTrue(backlog.park(started, in: store))
+        let parked = try XCTUnwrap(backlog.item(id: item.id))
+        XCTAssertEqual(parked.status, .parked)
+        XCTAssertEqual(parked.workspace, id)
+        XCTAssertEqual(parked.started, started.started)
+        XCTAssertEqual(backlog.capacity.doing, 0)
+        XCTAssertEqual(store.activeWorkspaces.count, 1)
+        XCTAssertNotEqual(store.selectedWorkspaceID, id)
+        XCTAssertEqual(store.controlFocus(pane: WorkspaceStore.paneHandle(key), activateApp: false),
+                       "pane-requires-local-open")
+        store.unarchiveWorkspace(id)
+        XCTAssertTrue(store.workspaces.contains { $0.id == id && $0.isParkedBacklog })
+
+        let saved = try JSONEncoder().encode(store.workspaces)
+        let reloaded = WorkspaceStore(activity: PaneActivityStore())
+        reloaded.workspaces = try JSONDecoder().decode([Workspace].self, from: saved)
+        let diskBacklog = BacklogStore(directory: dir)
+        diskBacklog.reload()
+        let diskParked = try XCTUnwrap(diskBacklog.item(id: item.id))
+        XCTAssertTrue(reloaded.workspaces.contains { $0.id == id && $0.isParkedBacklog })
+        XCTAssertEqual(diskBacklog.unpark(diskParked, in: reloaded), .restored(id, missingSession: false))
+        XCTAssertEqual(reloaded.selectedWorkspaceID, id)
+        XCTAssertEqual(reloaded.selectedWorkspace?.displayName, workspace.displayName)
+        XCTAssertEqual(reloaded.selectedWorkspace?.panes[pane]?.workingDirectory, workspace.panes[pane]?.workingDirectory)
+        XCTAssertEqual(reloaded.initialCommand(for: key)?.split(separator: " ").first, "claude")
+        XCTAssertTrue(reloaded.initialCommand(for: key)?.hasSuffix("--resume \(session)\n") == true)
+        XCTAssertEqual(diskBacklog.item(id: item.id)?.status, .doing)
+        XCTAssertEqual(diskBacklog.capacity.doing, 1)
+    }
+
+    func testParkingClosesTheLiveSurfaceAndPreventsItFromWaking() throws {
+        let dir = try directory()
+        let url = dir.appendingPathComponent("020-planned.md")
+        try Data(mapped(20, status: "待办").utf8).write(to: url)
+        let backlog = BacklogStore(directory: dir)
+        backlog.reload()
+        let store = WorkspaceStore(activity: PaneActivityStore())
+        let item = try XCTUnwrap(backlog.item(id: url.lastPathComponent))
+        let id = try backlog.start(item, in: store, launch: "", copy: { _ in }).get()
+        let pane = PaneID(value: 0)
+        let view = store.surfaceView(workspaceID: id, paneID: pane, cwd: dir.path)
+        XCTAssertTrue(view.ensureLiveForWebRemoteControl())
+        XCTAssertTrue(backlog.park(item, in: store))
+        XCTAssertFalse(view.hasLiveSurface)
+        XCTAssertFalse(view.ensureLiveForWebRemoteControl())
+        XCTAssertEqual(store.controlSendKeys(pane: "\(id.uuidString):0", keys: ["enter"]),
+                       "pane-requires-local-open")
+    }
+
+    func testUnparkBuildsExactCodexAndPiCommands() throws {
+        let store = WorkspaceStore(activity: PaneActivityStore())
+        var workspace = Workspace.fresh(name: "Parked", accentHex: "5E5CE6", symbol: "•")
+        let pane = PaneID(value: 0)
+        let key = WorkspaceStore.WorkspacePaneKey(workspace: workspace.id, pane: pane)
+        let session = UUID().uuidString
+        workspace.archived = true
+        workspace.panes[pane]?.lastAgent = "codex"
+        workspace.panes[pane]?.sessionIds["codex"] = session
+        workspace.panes[pane]?.codexHome = "/tmp/codex test"
+        workspace.panes[pane]?.launchFlags["codex"] = ["--no-daemon"]
+        store.workspaces = [workspace]
+        XCTAssertFalse(store.restoreBacklogWorkspace(workspace.id, pairLogFile: nil))
+        let command = try XCTUnwrap(store.initialCommand(for: key))
+        XCTAssertTrue(command.hasPrefix("CODEX_HOME='/tmp/codex test' codex resume "))
+        XCTAssertTrue(command.contains("--no-daemon "))
+        XCTAssertTrue(command.hasSuffix(" \(session)\n"))
+
+        workspace.panes[pane]?.lastAgent = "pi"
+        workspace.panes[pane]?.sessionIds["pi"] = session
+        store.workspaces = [workspace]
+        XCTAssertFalse(store.restoreBacklogWorkspace(workspace.id, pairLogFile: nil))
+        XCTAssertEqual(store.initialCommand(for: key), "pi --session \(session)\n")
+    }
+
+    func testUnparkAtCapacityKeepsWorkspaceClosedUntilConfirmed() throws {
+        let dir = try directory()
+        let url = dir.appendingPathComponent("020-planned.md")
+        try Data(mapped(20, status: "待办").utf8).write(to: url)
+        let backlog = BacklogStore(directory: dir)
+        backlog.reload()
+        XCTAssertTrue(backlog.setLimits(.init(total: 1)))
+        let store = WorkspaceStore(activity: PaneActivityStore())
+        let item = try XCTUnwrap(backlog.item(id: url.lastPathComponent))
+        let id = try backlog.start(item, in: store, launch: "codex", copy: { _ in }).get()
+        let key = WorkspaceStore.WorkspacePaneKey(workspace: id, pane: PaneID(value: 0))
+        let index = try XCTUnwrap(store.workspaces.firstIndex { $0.id == id })
+        store.workspaces[index].panes[key.pane]?.lastAgent = "codex"
+        store.workspaces[index].panes[key.pane]?.sessionIds["codex"] = "--last"
+        XCTAssertTrue(backlog.park(item, in: store))
+        try Data(mapped(21, status: "进行中").utf8).write(to: dir.appendingPathComponent("021-doing.md"))
+        let parked = try XCTUnwrap(backlog.item(id: item.id))
+        XCTAssertFalse(backlog.place(item.id, in: .important, before: nil))
+        XCTAssertEqual(backlog.unpark(parked, in: store), .atCapacity)
+        XCTAssertEqual(backlog.item(id: item.id)?.status, .parked)
+        XCTAssertTrue(store.workspaces[index].archived)
+        XCTAssertEqual(backlog.unpark(parked, in: store, allowOverCapacity: true), .restored(id, missingSession: true))
+        XCTAssertNil(store.initialCommand(for: key), "no fallback to --last or the original prompt")
+        XCTAssertEqual(backlog.capacity.doing, 2)
+    }
+
+    func testUnparkWithoutWorkspaceDoesNotOpenTerminalOrUseCapacity() throws {
+        let dir = try directory()
+        let backlog = BacklogStore(directory: dir)
+        let store = WorkspaceStore(activity: PaneActivityStore())
+        let before = store.workspaces.map(\.id)
+        try BacklogLimits(total: 1).save(to: dir)
+        try Data(mapped(22, status: "进行中").utf8).write(to: dir.appendingPathComponent("022-doing.md"))
+        for (number, workspace) in [(20, nil), (21, UUID())] {
+            let url = dir.appendingPathComponent("\(number)-planned.md")
+            let contents = try BacklogDocument.setField(mapped(number, status: "待办"), "workspace", workspace?.uuidString ?? "")
+            try Data(contents.utf8).write(to: url)
+            backlog.reload()
+            XCTAssertTrue(backlog.park(try XCTUnwrap(backlog.item(id: url.lastPathComponent)), in: store))
+            let parked = try XCTUnwrap(backlog.item(id: url.lastPathComponent))
+            XCTAssertEqual(backlog.unpark(parked, in: store), .returnedToTodo(missingWorkspace: workspace != nil))
+            XCTAssertEqual(backlog.item(id: parked.id)?.status, .todo)
+            XCTAssertNil(backlog.item(id: parked.id)?.workspace)
+            XCTAssertEqual(store.workspaces.map(\.id), before)
+            XCTAssertEqual(backlog.capacity.doing, 1)
+        }
+    }
+
+    func testUnparkPairRestoresBothPanesWithoutResettingCodexRun() throws {
+        let dir = try directory()
+        let url = dir.appendingPathComponent("020-pair.md")
+        try Data(mapped(20, status: "待办").utf8).write(to: url)
+        let backlog = BacklogStore(directory: dir)
+        backlog.reload()
+        let store = WorkspaceStore(activity: PaneActivityStore())
+        let item = try XCTUnwrap(backlog.item(id: url.lastPathComponent))
+        let id = try backlog.startPair(item, in: store).get()
+        let run = PairRun(number: 20, backlogDirectory: dir)
+        try Data("previous-codex-session".utf8).write(to: run.sessionFile)
+        let index = try XCTUnwrap(store.workspaces.firstIndex { $0.id == id })
+        store.workspaces[index].panes[PairStart.reviewerPane]?.lastAgent = "claude"
+        let session = UUID().uuidString
+        store.workspaces[index].panes[PairStart.reviewerPane]?.sessionIds["claude"] = session
+        XCTAssertTrue(backlog.park(item, in: store))
+        XCTAssertEqual(backlog.unpark(try XCTUnwrap(backlog.item(id: item.id)), in: store), .restored(id, missingSession: false))
+        XCTAssertEqual(store.selectedWorkspace?.selectedTab?.root.leaves, [PairStart.logPane, PairStart.reviewerPane])
+        XCTAssertEqual(store.initialCommand(for: .init(workspace: id, pane: PairStart.logPane)),
+                       PairStart.logCommandLine(run.logFile) + "\n")
+        let reviewer = try XCTUnwrap(store.initialCommand(for: .init(workspace: id, pane: PairStart.reviewerPane)))
+        XCTAssertTrue(reviewer.contains("--resume \(session) --disallowedTools "))
+        XCTAssertEqual(try String(contentsOf: run.sessionFile, encoding: .utf8), "previous-codex-session")
+    }
+
     func testAddWritesATodoInTheUsersOwnWordsWithTheNextNumber() throws {
         let dir = try directory()
         let done = dir.appendingPathComponent("done", isDirectory: true)
@@ -548,7 +715,7 @@ final class BacklogTests: XCTestCase {
         XCTAssertEqual(BacklogBoard.placements(moving: "b", to: .neither, before: nil, in: settled), [])
     }
 
-    func testPlaceWritesOnlyQuadrantAndRankAndBringsParkedBack() throws {
+    func testPlaceWritesOnlyQuadrantAndRank() throws {
         let dir = try directory()
         let parked = sample.replacingOccurrences(of: "status: 待审核        # 待审核 / 待办 / 进行中 / 搁置",
                                                  with: "status: 搁置")
@@ -568,9 +735,12 @@ final class BacklogTests: XCTestCase {
 
         XCTAssertTrue(backlog.place("008-b.md", in: nil, before: nil))
         XCTAssertEqual(backlog.item(id: "008-b.md")?.status, .parked, "moving within the inbox keeps it parked")
+        let parkedItem = try XCTUnwrap(backlog.item(id: "008-b.md"))
+        let store = WorkspaceStore(activity: PaneActivityStore())
+        XCTAssertEqual(backlog.unpark(parkedItem, in: store), .returnedToTodo(missingWorkspace: false))
         XCTAssertTrue(backlog.place("008-b.md", in: .urgentImportant, before: "007-a.md"))
         let b = try XCTUnwrap(backlog.item(id: "008-b.md"))
-        XCTAssertEqual(b.status, .todo, "parked card dropped on the board comes back")
+        XCTAssertEqual(b.status, .todo)
         XCTAssertEqual(BacklogBoard.lane(.urgentImportant, in: backlog.items).map(\.id), ["008-b.md", "007-a.md"])
 
         XCTAssertTrue(backlog.place("007-a.md", in: nil, before: nil))

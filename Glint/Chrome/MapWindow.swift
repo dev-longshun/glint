@@ -345,7 +345,7 @@ private struct MapTodoCard: View {
                 startButtons
             }
         case .parked:
-            TUIButton("Unpark", primary: true) { act { $0.setStatus($1, .todo) } }
+            TUIButton("Unpark", primary: true) { act { _, item in BacklogActions.requestUnpark(item, store: store) } }
         case .done, .dropped:
             EmptyView()
         }

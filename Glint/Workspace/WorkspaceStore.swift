@@ -230,6 +230,12 @@ struct WorkspaceSource: Codable, Equatable {
     }
 }
 
+enum ParkedPaneResume: Codable {
+    case exactSession
+    case pairReviewer
+    case pairLog(String)
+}
+
 struct Pane: Identifiable, Codable {
     let id: PaneID
     var title: String
@@ -281,10 +287,12 @@ struct Pane: Identifiable, Codable {
     /// Meant for panes that attach to a long-lived session living elsewhere,
     /// e.g. `tmux new-session -A -s bot`.
     var startupCommand: String?
+    /// The next mount is an explicit backlog resume, even after an app restart.
+    var parkedResume: ParkedPaneResume?
 
     private enum CodingKeys: String, CodingKey {
         case id, title, workingDirectory, lastAgent, sessionIds, codexHome, launchFlags
-        case startupCommand
+        case startupCommand, parkedResume
     }
 
     /// Field shape from the first cut of #45 (one Optional per agent). Read
@@ -316,6 +324,7 @@ struct Pane: Identifiable, Codable {
         self.codexHome = try c.decodeIfPresent(String.self, forKey: .codexHome)
         self.launchFlags = try c.decodeIfPresent([String: [String]].self, forKey: .launchFlags) ?? [:]
         self.startupCommand = try c.decodeIfPresent(String.self, forKey: .startupCommand)
+        self.parkedResume = try c.decodeIfPresent(ParkedPaneResume.self, forKey: .parkedResume)
         if let map = try c.decodeIfPresent([String: String].self, forKey: .sessionIds) {
             self.sessionIds = map
         } else {
@@ -345,6 +354,7 @@ struct Pane: Identifiable, Codable {
         try c.encodeIfPresent(lastAgent, forKey: .lastAgent)
         try c.encodeIfPresent(codexHome, forKey: .codexHome)
         try c.encodeIfPresent(startupCommand, forKey: .startupCommand)
+        try c.encodeIfPresent(parkedResume, forKey: .parkedResume)
         // Skip the key entirely when there's nothing to remember — most
         // panes never see an agent, and an empty `{}` on every pane would
         // be persistent noise in the autosave file.
@@ -383,6 +393,8 @@ struct Workspace: Identifiable, Codable {
     /// so unarchive resumes from the saved state via the same code path as
     /// an app restart. ⌘1…⌘9 skip archived workspaces.
     var archived: Bool
+    /// Parked to-dos are reopened from the backlog to check capacity first.
+    var isParkedBacklog = false
     /// Open tabs, in display order. Never empty — a workspace always has at
     /// least one tab.
     var tabs: [WorkspaceTab]
@@ -423,7 +435,7 @@ struct Workspace: Identifiable, Codable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, userNamed, accentHex, symbol, archived
+        case id, name, userNamed, accentHex, symbol, archived, isParkedBacklog
         case tabs, selectedTabID, nextTabSeq, panes, nextPaneSeq, source
         case isBot = "bot"
         case isAssistant = "assistant"
@@ -463,6 +475,7 @@ struct Workspace: Identifiable, Codable {
         self.symbol = try c.decode(String.self, forKey: .symbol)
         // Older saves predate the archive feature — default to active.
         self.archived = (try? c.decode(Bool.self, forKey: .archived)) ?? false
+        self.isParkedBacklog = (try? c.decode(Bool.self, forKey: .isParkedBacklog)) ?? false
         self.panes = try c.decode([PaneID: Pane].self, forKey: .panes)
         self.nextPaneSeq = try c.decode(UInt32.self, forKey: .nextPaneSeq)
         // Additive: old saves predate source binding — default to plain.
@@ -537,6 +550,7 @@ struct Workspace: Identifiable, Codable {
         try c.encode(accentHex, forKey: .accentHex)
         try c.encode(symbol, forKey: .symbol)
         if archived { try c.encode(true, forKey: .archived) }   // omit the common case
+        if isParkedBacklog { try c.encode(true, forKey: .isParkedBacklog) }
         try c.encode(tabs, forKey: .tabs)
         try c.encode(selectedTabID, forKey: .selectedTabID)
         try c.encode(nextTabSeq, forKey: .nextTabSeq)
@@ -2431,6 +2445,7 @@ final class WorkspaceStore: ObservableObject {
         // pre-fix data and panes where no hook fired before shutdown.
         let restoreCommand = initialCommand(for: key)
         pendingInitialInput.removeValue(forKey: key)
+        let resumeParked = workspaces.first { $0.id == workspaceID }?.panes[paneID]?.parkedResume != nil
         let v = GhosttySurfaceView(
             frame: .zero,
             initialCwd: cwd,
@@ -2441,7 +2456,17 @@ final class WorkspaceStore: ObservableObject {
         )
         // Replayed by every later surface generation of this view (reopen
         // after idle-offline), not only the first one.
-        v.startupInput = startupInput(for: key)
+        v.startupInput = resumeParked ? nil : startupInput(for: key)
+        if resumeParked {
+            v.onFirstSurfaceCreated = { [weak self, weak v] in
+                // Surface creation can run during a SwiftUI attach pass.
+                DispatchQueue.main.async {
+                    guard let self, let v, self.surfaceViews[key] === v,
+                          let index = self.workspaces.firstIndex(where: { $0.id == workspaceID }) else { return }
+                    self.workspaces[index].panes[paneID]?.parkedResume = nil
+                }
+            }
+        }
         surfaceViews[key] = v
         // New mint is always for a pane about to be shown (PaneView only
         // asks for the selected workspace's tree). Explicitly mark it host-
@@ -2524,14 +2549,35 @@ final class WorkspaceStore: ObservableObject {
         return trimmed + "\n"
     }
 
-    private func initialCommand(for key: WorkspacePaneKey) -> String? {
+    func initialCommand(for key: WorkspacePaneKey) -> String? {
         if let pending = pendingInitialInput[key] { return pending }
+        let pane = workspaces.first { $0.id == key.workspace }?.panes[key.pane]
+        if let pane, let resume = pane.parkedResume {
+            switch resume {
+            case .exactSession:
+                return parkedAgentCommand(for: pane)
+            case .pairReviewer:
+                guard let command = parkedAgentCommand(for: pane) else { return nil }
+                guard pane.lastAgent == PaneAgentKind.claude.rawValue else { return command }
+                return command.trimmingCharacters(in: .newlines) + " --disallowedTools "
+                    + PairStart.disallowedTools.joined(separator: " ") + "\n"
+            case let .pairLog(path):
+                return PairStart.logCommandLine(URL(fileURLWithPath: path)) + "\n"
+            }
+        }
         if let startup = startupInput(for: key) { return startup }
-        guard let pane = workspaces.first(where: { $0.id == key.workspace })?.panes[key.pane],
-              let token = pane.lastAgent, let kind = PaneAgentKind(rawValue: token),
+        guard let pane, let token = pane.lastAgent, let kind = PaneAgentKind(rawValue: token),
               restoreEnabled(for: kind) else { return nil }
         let sid = pane.sessionIds[kind.rawValue].flatMap { Self.isValidSessionId($0) ? $0 : nil }
         return agentResumeCommand(kind: kind, pane: pane, sessionId: sid)
+    }
+
+    private func parkedAgentCommand(for pane: Pane) -> String? {
+        guard let token = pane.lastAgent, let kind = PaneAgentKind(rawValue: token),
+              let id = pane.sessionIds[token], Self.isValidSessionId(id), !id.hasPrefix("-") else { return nil }
+        // Pi's --session-id creates a new session if the old one is gone.
+        if kind == .pi { return "pi --session \(id)\n" }
+        return agentResumeCommand(kind: kind, pane: pane, sessionId: id)
     }
 
     /// Remote control may wake an ordinary shell without selecting its workspace.
@@ -2540,6 +2586,9 @@ final class WorkspaceStore: ObservableObject {
         for key: WorkspacePaneKey,
         source: WorkspaceControlSource = .local
     ) -> Result<GhosttySurfaceView, RemoteControlError> {
+        if workspaces.contains(where: { $0.id == key.workspace && $0.isParkedBacklog }) {
+            return .failure(.requiresLocalOpen)
+        }
         let view: GhosttySurfaceView
         if let existing = surfaceViews[key] {
             view = existing
@@ -2874,7 +2923,7 @@ final class WorkspaceStore: ObservableObject {
             guard let addressedKey else { return }
             key = addressedKey
         }
-        guard paneExists(key) else { return }
+        guard workspaces.contains(where: { $0.id == key.workspace && !$0.isParkedBacklog && $0.panes[key.pane] != nil }) else { return }
         let foregroundKind = surfaceViews[key]?.foregroundProcessName()
             .flatMap(Self.agentKind(named:))
         let polledKind = paneProcesses[key].flatMap(Self.agentKind(named:))
@@ -4001,6 +4050,7 @@ final class WorkspaceStore: ObservableObject {
               // Panes are workspace-global; the pane lives in exactly one tab's tree.
               let tab = workspaces[wsIdx].tabs.first(where: { $0.root.leaves.contains(key.pane) })
         else { return "unknown-pane" }
+        guard !workspaces[wsIdx].isParkedBacklog else { return "pane-requires-local-open" }
         if workspaces[wsIdx].archived { workspaces[wsIdx].archived = false }
         selectWorkspace(key.workspace)
         if let i = workspaces.firstIndex(where: { $0.id == key.workspace }) {
@@ -4505,30 +4555,74 @@ final class WorkspaceStore: ObservableObject {
     /// If the archived workspace was selected, advances to the next active
     /// one in sidebar order.
     func archiveWorkspace(_ id: UUID) {
+        archiveWorkspace(id, parkingBacklog: false)
+    }
+
+    func parkBacklogWorkspace(_ id: UUID) {
+        archiveWorkspace(id, parkingBacklog: true)
+    }
+
+    private func archiveWorkspace(_ id: UUID, parkingBacklog: Bool) {
         guard let idx = workspaces.firstIndex(where: { $0.id == id }),
-              !workspaces[idx].archived else { return }
+              parkingBacklog || !workspaces[idx].archived else { return }
 
         // The user must always have at least one active workspace to look at.
-        guard activeWorkspaces.count > 1 else {
-            NSSound.beep()
-            return
+        if !workspaces[idx].archived, activeWorkspaces.count <= 1 {
+            guard parkingBacklog else { NSSound.beep(); return }
+            addWorkspace()
+        }
+
+        if parkingBacklog {
+            for (key, view) in surfaceViews where key.workspace == id {
+                _ = captureSurfaceState(for: key, view: view)
+            }
+            workspaces[idx].isParkedBacklog = true
+            pendingInitialInput = pendingInitialInput.filter { $0.key.workspace != id }
+            startPromptWatches = startPromptWatches.filter { $0.key.workspace != id }
+            hibernatedAgentPanes = hibernatedAgentPanes.filter { $0.workspace != id }
+            webRemoteControlledPanes = webRemoteControlledPanes.filter { $0.workspace != id }
+            externalControlExpiry = externalControlExpiry.filter { $0.key.workspace != id }
+            externalControlledPanes = externalControlledPanes.filter { $0.workspace != id }
         }
 
         noteShelfUse(id)   // fork: still findable from the Folders panel
+        let wasSelected = selectedWorkspaceID == id
+        workspaces[idx].archived = true
+        if wasSelected, let next = activeWorkspaces.first {
+            selectedWorkspaceID = next.id
+        }
 
-        // Drop live surfaces + side-state so the parked workspace doesn't
-        // hold onto GPU/IOSurface memory. The Pane / SplitNode / scrollback
-        // archive stay on disk so unarchive can rehydrate them.
+        // Keep the model and scrollback; only the live surfaces are dropped.
+        if parkingBacklog {
+            for (key, view) in surfaceViews where key.workspace == id { view.closeForBacklogPark() }
+        }
         surfaceViews = surfaceViews.filter { $0.key.workspace != id }
         clearDockBadges(for: workspaces[idx].panes.keys.map { WorkspacePaneKey(workspace: id, pane: $0) })
         paneAgentState = paneAgentState.filter { $0.key.workspace != id }
         paneProcesses = paneProcesses.filter { $0.key.workspace != id }
+    }
 
-        let wasSelected = selectedWorkspaceID == id
-        workspaces[idx].archived = true
+    /// Returns whether a saved Agent session could not be identified locally.
+    func restoreBacklogWorkspace(_ id: UUID, pairLogFile: URL?) -> Bool {
+        guard let index = workspaces.firstIndex(where: { $0.id == id && $0.archived }) else { return false }
+        let panes = workspaces[index].panes
+        let agents = panes.values.filter { $0.lastAgent != nil }
+        for pane in panes.keys { workspaces[index].panes[pane]?.parkedResume = .exactSession }
+        if let pairLogFile {
+            if let left = panes[PairStart.logPane], left.lastAgent == nil {
+                workspaces[index].panes[left.id]?.parkedResume = .pairLog(pairLogFile.path)
+            }
+            workspaces[index].panes[PairStart.reviewerPane]?.parkedResume = .pairReviewer
+        }
+        workspaces[index].isParkedBacklog = false
+        workspaces[index].archived = false
+        selectedWorkspaceID = id
+        return agents.isEmpty || agents.contains { parkedAgentCommand(for: $0) == nil }
+    }
 
-        if wasSelected, let next = activeWorkspaces.first {
-            selectedWorkspaceID = next.id
+    func releaseParkedBacklogWorkspace(_ id: UUID) {
+        if let index = workspaces.firstIndex(where: { $0.id == id && $0.isParkedBacklog }) {
+            workspaces[index].isParkedBacklog = false
         }
     }
 
@@ -4537,7 +4631,7 @@ final class WorkspaceStore: ObservableObject {
     /// cold launch). Archived items are managed in Settings → Archived.
     func unarchiveWorkspace(_ id: UUID) {
         guard let idx = workspaces.firstIndex(where: { $0.id == id }),
-              workspaces[idx].archived else { return }
+              workspaces[idx].archived, !workspaces[idx].isParkedBacklog else { return }
         workspaces[idx].archived = false
         selectedWorkspaceID = id
     }
@@ -4728,7 +4822,7 @@ final class WorkspaceStore: ObservableObject {
 
     @discardableResult
     private func openFolderWorkspace(_ directory: String, addTabIfExisting: Bool) -> UUID {
-        if let existingIndex = workspaces.firstIndex(where: { isAnchoredAt($0, directory) }) {
+        if let existingIndex = workspaces.firstIndex(where: { !$0.isParkedBacklog && isAnchoredAt($0, directory) }) {
             if workspaces[existingIndex].archived { workspaces[existingIndex].archived = false }
             let workspaceID = workspaces[existingIndex].id
             selectWorkspace(workspaceID)

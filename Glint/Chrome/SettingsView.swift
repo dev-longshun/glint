@@ -3055,8 +3055,8 @@ private struct ArchivedPane: View {
         // so pass the string through as a key (verbatim when not in catalog).
         SettingsRow(LocalizedStringKey(ws.displayName), subtitle: archivedSubtitle(ws)) {
             HStack(spacing: 8) {
-                Button("Unarchive") {
-                    store.unarchiveWorkspace(ws.id)
+                if !ws.isParkedBacklog {
+                    Button("Unarchive") { store.unarchiveWorkspace(ws.id) }
                 }
                 Button("Delete", role: .destructive) {
                     store.deleteWorkspace(ws.id)

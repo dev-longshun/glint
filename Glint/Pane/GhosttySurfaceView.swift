@@ -100,6 +100,7 @@ final class GhosttySurfaceView: NSView, NSTextInputClient {
     /// One-shot launch input. Cleared after the first successful surface
     /// creation so waking an offline terminal never re-runs an agent command.
     private var pendingInitialInput: String?
+    var onFirstSurfaceCreated: (() -> Void)?
     var hasPendingInitialInput: Bool { pendingInitialInput?.isEmpty == false }
     /// Fork: the pane's persisted startup command (see `Pane.startupCommand`).
     /// Typed by every surface generation that has no one-shot input of its
@@ -492,7 +493,16 @@ final class GhosttySurfaceView: NSView, NSTextInputClient {
         ghostty_surface_set_display_id(s, screenNum.uint32Value)
     }
 
+    private var closedForBacklogPark = false
+
+    func closeForBacklogPark() {
+        closedForBacklogPark = true
+        onFirstSurfaceCreated = nil
+        if let surface { releaseSurface(surface) }
+    }
+
     private func createSurface() {
+        guard !closedForBacklogPark else { return }
         removeOfflinePlaceholder()
         // Memory-profiling escape hatch: launch with GLINT_NO_SURFACE=1 to
         // measure the app's footprint without any ghostty renderer.
@@ -581,6 +591,8 @@ final class GhosttySurfaceView: NSView, NSTextInputClient {
         )
         focusUpdateGate.reset()
         pendingInitialInput = nil
+        onFirstSurfaceCreated?()
+        onFirstSurfaceCreated = nil
         isTakenOffline = false
         typedSinceCommandEnd = false
         lastUserInputAt = nil

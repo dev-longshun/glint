@@ -526,8 +526,7 @@ enum BacklogBoard {
         var list = lane(quadrant, in: items).filter { $0.id != id }
         let index = beforeID.flatMap { b in list.firstIndex { $0.id == b } } ?? list.count
         list.insert(moving, at: index)
-        // A parked card dropped on the board comes back as 待办; in-progress
-        // stays on top whatever spot it was dropped on.
+        // In-progress stays on top whatever spot it was dropped on.
         let doing = list.filter { $0.status == .doing }
         let rest = list.filter { $0.status != .doing }
         return (doing + rest).enumerated().compactMap { offset, item in
@@ -772,11 +771,11 @@ final class BacklogStore: ObservableObject {
     }
 
     /// Drop a card into a quadrant (nil = back to the inbox) above
-    /// `beforeID`. Writes `quadrant` / `rank` on just the cards that move; a
-    /// parked card dropped into a quadrant comes back as 待办.
+    /// `beforeID`. A parked card must be unparked before placing it in a quadrant.
     @discardableResult
     func place(_ id: String, in quadrant: BacklogQuadrant?, before beforeID: String?) -> Bool {
-        guard let moving = item(id: id), moving.problem == nil else { return false }
+        guard let moving = item(id: id), moving.problem == nil,
+              quadrant == nil || moving.status != .parked else { return false }
         let changes = BacklogBoard.placements(moving: id, to: quadrant, before: beforeID, in: items)
         NSLog("%@", "📖 [BacklogStore.place] id=\(id) status=\(moving.status.rawValue) 原象限=\(moving.quadrant?.rawValue ?? "nil") → \(quadrant?.rawValue ?? "收件箱") before=\(beforeID ?? "末尾") 写入=\(changes.map { "\($0.id):\($0.quadrant?.rawValue ?? "nil")" })")
         var ok = true
@@ -791,11 +790,6 @@ final class BacklogStore: ObservableObject {
             } catch {
                 ok = false
             }
-        }
-        if moving.status == .parked, quadrant != nil {
-            ok = (try? writeInPlace(moving.url) {
-                try BacklogDocument.setField($0, "status", BacklogStatus.todo.rawValue)
-            }) != nil && ok
         }
         reload()
         return ok
@@ -817,6 +811,54 @@ final class BacklogStore: ObservableObject {
             }
             return text
         }
+    }
+
+    func park(_ item: BacklogItem, in store: WorkspaceStore) -> Bool {
+        let fresh = Self.read(item.url)
+        guard fresh.problem == nil, !fresh.status.isClosed, fresh.status != .parked else { return false }
+        // Keep the original link and start time. Closing only after the write
+        // succeeds leaves the running terminal alone if the file can't be saved.
+        guard rewrite(fresh, { text in
+            let text = try BacklogDocument.setField(text, "status", BacklogStatus.parked.rawValue)
+            return fresh.reported == nil ? text : try BacklogDocument.setField(text, "reported", "")
+        }) else { return false }
+        if let id = fresh.workspace, fresh.status == .doing { store.parkBacklogWorkspace(id) }
+        PairRegistry.shared.invalidate()
+        return true
+    }
+
+    enum UnparkResult: Equatable {
+        case restored(UUID, missingSession: Bool)
+        case returnedToTodo(missingWorkspace: Bool)
+        case atCapacity
+        case failed
+    }
+
+    func unpark(_ item: BacklogItem, in store: WorkspaceStore, allowOverCapacity: Bool = false) -> UnparkResult {
+        reloadIfChanged()
+        let fresh = Self.read(item.url)
+        guard fresh.problem == nil, fresh.status == .parked else { return .failed }
+        guard let id = fresh.workspace, store.workspaces.contains(where: { $0.id == id }) else {
+            guard rewrite(fresh, { text in
+                var text = try BacklogDocument.setField(text, "status", BacklogStatus.todo.rawValue)
+                if fresh.started != nil { text = try BacklogDocument.setField(text, "started", "") }
+                if fresh.workspace != nil { text = try BacklogDocument.setField(text, "workspace", "") }
+                return text
+            }) else { return .failed }
+            return .returnedToTodo(missingWorkspace: fresh.workspace != nil)
+        }
+        guard allowOverCapacity || !capacity.isFull else { return .atCapacity }
+        guard rewrite(fresh, { try BacklogDocument.setField($0, "status", BacklogStatus.doing.rawValue) }) else {
+            return .failed
+        }
+        let logFile = fresh.number.flatMap { number -> URL? in
+            guard fresh.isPair else { return nil }
+            let run = PairRun(number: number, backlogDirectory: directory)
+            return FileManager.default.fileExists(atPath: run.specFile.path) ? run.logFile : nil
+        }
+        let missingSession = store.restoreBacklogWorkspace(id, pairLogFile: logFile)
+        PairRegistry.shared.invalidate()
+        return .restored(id, missingSession: missingSession)
     }
 
     @discardableResult
@@ -846,6 +888,11 @@ final class BacklogStore: ObservableObject {
             guard current.status == .doing, current.workspace == id else { return false }
             return markDone(current)
         }
+    }
+
+    func drop(_ item: BacklogItem, in store: WorkspaceStore) {
+        guard close(item, as: .dropped), item.status == .parked, let id = item.workspace else { return }
+        store.releaseParkedBacklogWorkspace(id)
     }
 
     /// 完成 or 放弃: set the status and the `closed` time, then move the
@@ -939,6 +986,7 @@ final class BacklogStore: ObservableObject {
 
     enum StartError: Error, Equatable {
         case needsReview
+        case parked
         case noProject
         case projectMissing(String)
         case createFailed
@@ -947,6 +995,7 @@ final class BacklogStore: ObservableObject {
         var message: String {
             switch self {
             case .needsReview: return String(localized: "Review the prompt before starting this to-do.")
+            case .parked: return String(localized: "Unpark this to-do before starting it.")
             case .noProject: return String(localized: "This to-do has no project folder.")
             case let .projectMissing(path): return String(localized: "Project folder not found: \(path)")
             case .createFailed: return String(localized: "Couldn't create the workspace.")
@@ -1080,6 +1129,7 @@ final class BacklogStore: ObservableObject {
 
     private func startProblem(_ item: BacklogItem) -> StartError? {
         guard item.status != .review else { return .needsReview }
+        guard item.status != .parked else { return .parked }
         guard let project = item.project else { return .noProject }
         var isDir: ObjCBool = false
         guard FileManager.default.fileExists(atPath: project, isDirectory: &isDir), isDir.boolValue else {
