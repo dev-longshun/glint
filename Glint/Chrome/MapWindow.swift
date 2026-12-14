@@ -11,6 +11,7 @@ import SwiftUI
 struct MapView: View {
     @EnvironmentObject private var store: WorkspaceStore
     @ObservedObject private var maps = ProjectMapStore.shared
+    @ObservedObject private var backlogReview = BacklogReviewState.shared
     @StateObject private var canvas = MapCanvasController()
     @State private var cache = MapLayoutCache()
     @AppStorage("glint.map.view") private var modeRaw = MapViewMode.planned.rawValue
@@ -40,6 +41,14 @@ struct MapView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Theme.bgPane)
         .environment(\.tuiStyle, tui)
+        .modalOverlay(isPresented: backlogReview.request?.host == .map,
+                      onDismiss: { backlogReview.close() }) {
+            if let request = backlogReview.request, request.host == .map {
+                BacklogReviewView(request: request)
+                    .id(request.itemID)
+                    .padding(16)
+            }
+        }
         .onChange(of: maps.selectedID) { _, _ in
             canvas.select(nil)
             expanded = []
@@ -256,7 +265,7 @@ private struct MapTodoCard: View {
     private var editable: Bool { !todo.item.status.isClosed && todo.item.problem == nil }
 
     private var workspace: Workspace? {
-        todo.item.workspace.flatMap { id in store.workspaces.first { $0.id == id && !$0.archived } }
+        BacklogActions.workspace(for: todo.item, in: store)
     }
 
     /// The panel's own actions, so anything done here behaves exactly like
@@ -287,7 +296,7 @@ private struct MapTodoCard: View {
         let footer = MapControl.splitFooter(item.prompt).footer
         let prompt = fullPrompt(footer: footer)
         guard !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, prompt != item.prompt else { return item }
-        backlog.savePrompt(item, prompt)
+        guard backlog.savePrompt(item, prompt) else { return item }
         loadedPrompt = MapControl.splitFooter(prompt).body
         return backlog.item(id: item.id) ?? item
     }
@@ -316,78 +325,24 @@ private struct MapTodoCard: View {
         loadedPrompt = body
     }
 
-    private func start(_ item: BacklogItem, confirmWaiting: Int? = nil, kind: StartKind = .claude,
-                       models: StartModels = StartModels()) {
-        if let number = confirmWaiting {
-            let alert = NSAlert()
-            alert.messageText = String(localized: "#\(number) isn't finished yet")
-            alert.informativeText = String(localized: "This to-do follows it. Start anyway?")
-            alert.addButton(withTitle: String(localized: "Start Anyway"))
-            alert.addButton(withTitle: String(localized: "Cancel"))
-            guard alert.runModal() == .alertFirstButtonReturn else { return }
-        }
-        if let id = BacklogActions.requestStart(item, store: store, kind: kind, models: models) {
-            store.revealWorkspaceInMainWindow(id)
-        }
+    private var promptToCopy: String {
+        let item = todo.item
+        guard editable, loadedPrompt != nil, !trimmedDraft.isEmpty else { return item.prompt }
+        return fullPrompt(footer: MapControl.splitFooter(item.prompt).footer)
     }
 
-    /// Rarely used, on the left.
     @ViewBuilder
-    private var leftActions: some View {
-        switch phase {
-        case .review, .ready, .waiting, .parked:
-            TUIButton("Drop") { act { $0.close($1, as: .dropped) } }
-        case .doing, .reported, .done, .dropped:
-            EmptyView()
-        }
-        if !todo.item.prompt.isEmpty {
-            TUICopyButton { fullPrompt(footer: MapControl.splitFooter(todo.item.prompt).footer) }
-        }
-    }
-
-    /// Used most, on the right; the rightmost is the main one.
-    @ViewBuilder
-    private var rightActions: some View {
+    private var taskActions: some View {
         let item = todo.item
         switch phase {
         case .review:
-            TUIButton("Approve") { act { $0.approve($1, prompt: $1.prompt) } }
-            TUIButton("Approve and Start", primary: true) {
-                act { backlog, fresh in
-                    guard backlog.approve(fresh, prompt: fresh.prompt),
-                          let approved = backlog.item(id: fresh.id) else { return }
-                    start(approved, kind: StartKind.primary(for: approved))
-                }
-            }
+            TUIButton("Review Prompt", primary: true) { openPrompt(.review) }
         case .ready, .waiting:
-            // Left to right: 加入收件箱 · CX 开工 · CC 开工 · 双终端开工. The
-            // main one is the pair start on a deterministic to-do, else CC
-            // 开工; none while the stage before isn't finished.
-            inboxButton
-            let waiting: Int? = { if case let .waiting(number) = phase { return number } else { return nil } }()
-            let primary: StartKind? = waiting == nil ? StartKind.primary(for: item) : nil
-            // Hover one to pick the model; a plain click uses the default.
-            ForEach([StartKind.codex, .claude, .pair], id: \.self) { kind in
-                TUIStartButton(kind: kind, primary: primary == kind) { models in
-                    act { start($1, confirmWaiting: waiting, kind: kind, models: models) }
-                }
-            }
-        case .doing:
-            if let ws = workspace {
-                TUIButton("Go to Workspace", primary: true) { store.revealWorkspaceInMainWindow(ws.id) }
-                TUIButton("Done") { act { $0.markDone($1) } }
-                TUIButton("Done and Close") { act { $0.markDoneAndCloseWorkspace($1, in: store) } }
-            } else {
-                TUIButton("Done") { act { $0.markDone($1) } }
-                TUIButton(item.workspace == nil ? "Start" : "Reopen Workspace", primary: true) {
-                    act { start($1, kind: StartKind.primary(for: $1)) }
-                }
-            }
-        case .reported:
-            TUIButton("Send Back") { act { $0.setStatus($1, $1.status) } }
-            TUIButton("Done", primary: true) { act { $0.markDone($1) } }
-            if item.status == .doing, workspace != nil {
-                TUIButton("Done and Close") { act { $0.markDoneAndCloseWorkspace($1, in: store) } }
+            startButtons
+        case .doing, .reported:
+            BacklogProgressButtons(item: item, perform: act)
+            if phase == .doing, workspace == nil {
+                startButtons
             }
         case .parked:
             TUIButton("Unpark", primary: true) { act { $0.setStatus($1, .todo) } }
@@ -396,15 +351,20 @@ private struct MapTodoCard: View {
         }
     }
 
+    private var startButtons: some View {
+        StartKindButtons(primary: StartKind.primary(for: todo.item)) { kind, models in
+            act { BacklogActions.requestStart($1, store: store, kind: kind, models: models) }
+        }
+    }
+
     @ViewBuilder
     private var inboxButton: some View {
         let item = todo.item
-        if item.node != nil {
-            if item.inbox == nil {
-                TUIButton("Add to Inbox") { act { $0.moveToInbox($1) } }
-            } else {
-                TUIButton("Back to Map") { act { _ = $0.moveToMap($1) } }
-            }
+        if item.node != nil, item.inbox != nil, editable {
+            TUIButton("Remove from Inbox") { act { $0.removeFromInbox($1) } }
+                .disabled(!item.canRemoveFromInbox)
+        } else if item.node != nil, !item.inPanel, editable {
+            TUIButton("Add to Inbox") { act { $0.moveToInbox($1) } }
         }
     }
 
@@ -419,6 +379,20 @@ private struct MapTodoCard: View {
 
     private var moreMenu: some View {
         Menu {
+            if editable {
+                if phase == .review {
+                    Button("Review Prompt…") { openPrompt(.review) }
+                } else {
+                    Button("Edit Prompt…") { openPrompt(.edit) }
+                }
+            }
+            if !todo.item.prompt.isEmpty {
+                Button("Copy Prompt") { BacklogStore.copyToPasteboard(promptToCopy) }
+            }
+            if editable {
+                BacklogStatusMenu(item: todo.item, perform: act)
+                Divider()
+            }
             Button("Open File") { RecapStore.openFile(todo.item.url) }
             Button("Show in Finder") { RecapStore.reveal(todo.item.url) }
         } label: {
@@ -427,6 +401,10 @@ private struct MapTodoCard: View {
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
         .fixedSize()
+    }
+
+    private func openPrompt(_ mode: BacklogReviewState.Mode) {
+        act { BacklogReviewState.shared.open($1, mode: mode, host: .map) }
     }
 
     var body: some View {
@@ -445,7 +423,7 @@ private struct MapTodoCard: View {
                 if item.feedback != nil {
                     Text("From user feedback").foregroundStyle(TUIStyle.ansi(14))
                 }
-                if item.node != nil, item.inbox != nil, item.status != .doing, !item.status.isClosed {
+                if item.inPanel, !item.status.isClosed {
                     Text("In Inbox").foregroundStyle(TUIStyle.dim)
                 }
                 Spacer(minLength: 6)
@@ -480,7 +458,7 @@ private struct MapTodoCard: View {
                 }
                 .frame(maxHeight: editable ? 150 : 320)
             }
-            if editable {
+            if editable, phase != .review {
                 VStack(alignment: .leading, spacing: 3) {
                     (Text("Handoff Prompt") + Text(verbatim: "  ") + Text("Edits save on their own."))
                         .foregroundStyle(TUIStyle.dimmer)
@@ -495,10 +473,13 @@ private struct MapTodoCard: View {
                 }
             }
             TUIRule()
-            HStack(spacing: 6) {
-                leftActions
-                Spacer(minLength: 6)
-                rightActions
+            VStack(alignment: .trailing, spacing: 6) {
+                HStack(spacing: 6) {
+                    if !item.prompt.isEmpty { TUICopyButton { promptToCopy } }
+                    Spacer(minLength: 0)
+                    inboxButton
+                }
+                taskActions
             }
         }
         .onAppear(perform: syncDraft)
@@ -592,19 +573,11 @@ private struct MapFeatureCard: View {
             .flatMap { MapLayout.stages($0).last?.todo.item.number }
     }
 
-    private func add() { add(start: false) }
+    private func add() { add(start: nil) }
 
-    private func add(start: Bool) {
+    private func add(start kind: StartKind?, models: StartModels = StartModels()) {
         let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { return }
-        if start, let tail {
-            let alert = NSAlert()
-            alert.messageText = String(localized: "#\(tail) isn't finished yet")
-            alert.informativeText = String(localized: "This to-do follows it. Start anyway?")
-            alert.addButton(withTitle: String(localized: "Start Anyway"))
-            alert.addButton(withTitle: String(localized: "Cancel"))
-            guard alert.runModal() == .alertFirstButtonReturn else { return }
-        }
         // Work goes where this feature's to-dos already go; else the
         // project's first folder.
         let folder = feature.todos.last?.item.project ?? tree.project.dirs.first ?? ""
@@ -618,12 +591,11 @@ private struct MapFeatureCard: View {
             title = ""
             text = ""
             failure = nil
-            if start {
+            if let kind {
                 let backlog = BacklogStore.shared
                 backlog.reload()
-                if let item = backlog.item(id: made.url.lastPathComponent),
-                   let id = BacklogActions.requestStart(item, store: store) {
-                    store.revealWorkspaceInMainWindow(id)
+                if let item = backlog.item(id: made.url.lastPathComponent) {
+                    BacklogActions.requestStart(item, store: store, kind: kind, models: models)
                 }
             }
             ProjectMapStore.shared.reload()
@@ -666,8 +638,11 @@ private struct MapFeatureCard: View {
                     }
                     Spacer(minLength: 6)
                     TUIButton("Add", action: add)
-                    TUIButton("Add and Start", primary: true) { add(start: true) }
                 }
+                StartKindButtons(lead: "Add, then", primary: .claude, shortcut: true) {
+                    add(start: $0, models: $1)
+                }
+                .frame(maxWidth: .infinity, alignment: .trailing)
             }
         } else if feature.feature.state != .cut {
             TUIButton("+ Add a Stage") { composing = true }
@@ -850,6 +825,7 @@ final class MapWindowController: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
+        if BacklogReviewState.shared.request?.host == .map { BacklogReviewState.shared.close() }
         if watching {
             watching = false
             ProjectMapStore.shared.stopWatching()

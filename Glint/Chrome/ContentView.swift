@@ -234,9 +234,9 @@ struct ContentView: View {
         }
         // Fork: to-do prompt review. Click-out closes but keeps an edited
         // prompt as a draft for next time; Cancel / Esc throw it away.
-        .modalOverlay(isPresented: backlogReview.request != nil,
+        .modalOverlay(isPresented: backlogReview.request?.host == .panel,
                       onDismiss: { BacklogReviewState.shared.close() }) {
-            if let request = backlogReview.request {
+            if let request = backlogReview.request, request.host == .panel {
                 BacklogReviewView(request: request)
                     .id(request.itemID)
             }

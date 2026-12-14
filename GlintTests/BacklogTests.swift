@@ -208,19 +208,56 @@ final class BacklogTests: XCTestCase {
         XCTAssertEqual(panel(), ["007-plain.md", "021-inbox.md", "022-doing.md"])
         XCTAssertEqual(backlog.onlyOnMap.map(\.id), ["020-planned.md"])
 
-        XCTAssertTrue(backlog.moveToInbox(try XCTUnwrap(backlog.item(id: "020-planned.md"))))
+        let planned = try XCTUnwrap(backlog.item(id: "020-planned.md"))
+        let now = try XCTUnwrap(BacklogStore.parseStamp("2026-12-14 13:50")?.date)
+        XCTAssertTrue(backlog.moveToInbox(planned, now: now))
+        let added = try XCTUnwrap(backlog.item(id: planned.id))
+        XCTAssertEqual(added.inbox, "2026-12-14 13:50")
+        XCTAssertEqual(added.node, planned.node)
         XCTAssertTrue(panel().contains("020-planned.md"))
         XCTAssertTrue(backlog.place("020-planned.md", in: .important, before: nil))
 
-        XCTAssertTrue(backlog.moveToMap(try XCTUnwrap(backlog.item(id: "020-planned.md"))))
+        XCTAssertTrue(backlog.removeFromInbox(try XCTUnwrap(backlog.item(id: "020-planned.md"))))
         let back = try XCTUnwrap(backlog.item(id: "020-planned.md"))
-        XCTAssertNil(back.inbox)
-        XCTAssertNil(back.quadrant, "back on the map means out of its quadrant too")
+        XCTAssertEqual(back, planned)
+        XCTAssertEqual(try String(contentsOf: back.url, encoding: .utf8), mapped(20, status: "待办"))
         XCTAssertFalse(panel().contains("020-planned.md"))
-        XCTAssertFalse(backlog.moveToMap(try XCTUnwrap(backlog.item(id: "022-doing.md"))),
+        XCTAssertFalse(backlog.removeFromInbox(try XCTUnwrap(backlog.item(id: "022-doing.md"))),
                        "one being worked on stays in the panel")
-        XCTAssertFalse(backlog.moveToMap(try XCTUnwrap(backlog.item(id: "007-plain.md"))),
+        XCTAssertFalse(backlog.removeFromInbox(try XCTUnwrap(backlog.item(id: "007-plain.md"))),
                        "a to-do that isn't on the map has nowhere to go back to")
+    }
+
+    func testInboxRemovalChecksCurrentStatusAndKeepsAcceptanceOnMap() throws {
+        let dir = try directory()
+        let url = dir.appendingPathComponent("020-planned.md")
+        let stamp = "2026-12-14 13:50"
+        try Data(mapped(20, status: "待办", inbox: stamp).utf8).write(to: url)
+        let backlog = BacklogStore(directory: dir)
+        backlog.reload()
+        let snapshot = try XCTUnwrap(backlog.item(id: url.lastPathComponent))
+        try Data(mapped(20, status: "进行中", inbox: stamp).utf8).write(to: url)
+        XCTAssertFalse(backlog.removeFromInbox(snapshot))
+
+        let reported = try BacklogDocument.setField(mapped(20, status: "待办", inbox: stamp), "reported", stamp)
+        try Data(reported.utf8).write(to: url)
+        XCTAssertTrue(backlog.removeFromInbox(snapshot))
+        let removed = try XCTUnwrap(backlog.item(id: snapshot.id))
+        XCTAssertFalse(removed.inPanel)
+        XCTAssertEqual(MapPhase(removed, statuses: [:]), .reported)
+    }
+
+    func testWaitingStageIsBlockedUntilPredecessorCloses() throws {
+        let dir = try directory()
+        try Data(mapped(20, status: "进行中").utf8).write(to: dir.appendingPathComponent("020-first.md"))
+        let next = try BacklogDocument.setField(mapped(21, status: "待办"), "after", "20")
+        try Data(next.utf8).write(to: dir.appendingPathComponent("021-next.md"))
+        let backlog = BacklogStore(directory: dir)
+        backlog.reload()
+        let stage = try XCTUnwrap(backlog.item(id: "021-next.md"))
+        XCTAssertEqual(backlog.waitingFor(stage), 20)
+        XCTAssertTrue(backlog.markDone(try XCTUnwrap(backlog.item(id: "020-first.md"))))
+        XCTAssertNil(backlog.waitingFor(stage))
     }
 
     func testStartLaunchesTheCommandWithThePromptFile() throws {
@@ -355,6 +392,31 @@ final class BacklogTests: XCTestCase {
         backlog.markDoneAndCloseWorkspace(started, in: store)
 
         XCTAssertTrue(store.workspaces.contains { $0.id == id })
+    }
+
+    func testDoneAndCloseRemovesSingleWorkspaceButDoneAloneKeepsIt() throws {
+        let dir = try directory()
+        let backlog = BacklogStore(directory: dir)
+        let store = WorkspaceStore(activity: PaneActivityStore())
+        let keep = Workspace.fresh(name: "Keep Open", accentHex: "5E5CE6", symbol: "1")
+        store.workspaces = [keep]
+
+        for (number, close) in [(20, false), (21, true)] {
+            let url = dir.appendingPathComponent("\(number)-single.md")
+            try Data(mapped(number, status: "待办").utf8).write(to: url)
+            backlog.reload()
+            let item = try XCTUnwrap(backlog.item(id: url.lastPathComponent))
+            let id = try backlog.start(item, in: store, launch: "", copy: { _ in }).get()
+            let started = try XCTUnwrap(backlog.item(id: item.id))
+            if close {
+                backlog.markDoneAndCloseWorkspace(started, in: store)
+            } else {
+                XCTAssertTrue(backlog.markDone(started))
+            }
+            XCTAssertEqual(store.workspaces.contains { $0.id == id }, !close)
+            XCTAssertNil(backlog.item(id: item.id))
+        }
+        XCTAssertTrue(store.workspaces.contains { $0.id == keep.id })
     }
 
     func testAddWritesATodoInTheUsersOwnWordsWithTheNextNumber() throws {

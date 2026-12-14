@@ -258,7 +258,7 @@ struct BacklogRow: View {
     @State private var startMenuOpen = false
 
     private var workspace: Workspace? {
-        item.workspace.flatMap { id in store.workspaces.first { $0.id == id && !$0.archived } }
+        BacklogActions.workspace(for: item, in: store)
     }
 
     var body: some View {
@@ -341,6 +341,8 @@ struct BacklogRow: View {
     private var meta: Text? {
         var parts: [Text] = []
         if let project = item.projectName { parts.append(Text(verbatim: project)) }
+        if item.reported != nil { parts.append(Text("To Accept")) }
+        else if let after = backlog.waitingFor(item) { parts.append(Text("After #\(after)")) }
         if let age = ageText { parts.append(Text(age)) }
         if !item.images.isEmpty { parts.append(Text("\(item.images.count) images")) }
         guard let first = parts.first else { return nil }
@@ -400,51 +402,29 @@ struct BacklogRow: View {
 
     @ViewBuilder
     private var actions: some View {
-        switch item.status {
-        case .review:
+        if item.status == .review {
             TUIButton("Review Prompt", primary: true) {
                 BacklogReviewState.shared.open(item, mode: .review)
             }
-        case .doing:
-            if let ws = workspace {
-                Group {
-                    TUIButton("Go to Workspace") { store.selectWorkspace(ws.id) }
-                    TUIButton("Done") { backlog.markDone(item) }
-                    TUIButton("Done and Close") { backlog.markDoneAndCloseWorkspace(item, in: store) }
-                }
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-            } else {
-                if item.workspace != nil {
-                    TUIButton("Back to To Do") { backlog.setStatus(item, .todo) }
-                } else {
-                    TUIButton("Start") { BacklogActions.requestStart(item, store: store, kind: StartKind.primary(for: item)) }
-                }
-                TUIButton("Done", primary: item.workspace != nil) { backlog.markDone(item) }
-            }
-        case .todo:
-            // CX 开工 · CC 开工 · 双终端开工; the main one is the pair start
-            // on a deterministic to-do, else CC 开工.
-            // Hover one to pick the model; a plain click uses the default.
-            let primary = StartKind.primary(for: item)
-            ForEach([StartKind.codex, .claude, .pair], id: \.self) { kind in
-                TUIStartButton(kind: kind, primary: primary == kind) { models in
+        } else if item.status == .doing || item.reported != nil {
+            BacklogProgressButtons(item: item) { action in action(backlog, item) }
+            if workspace == nil, item.status == .doing, item.reported == nil {
+                StartKindButtons(primary: StartKind.primary(for: item)) { kind, models in
                     BacklogActions.requestStart(item, store: store, kind: kind, models: models)
                 }
             }
-        case .parked:
+        } else if item.status == .todo {
+            StartKindButtons(primary: StartKind.primary(for: item)) { kind, models in
+                BacklogActions.requestStart(item, store: store, kind: kind, models: models)
+            }
+        } else if item.status == .parked {
             TUIButton("Unpark", primary: true) { backlog.setStatus(item, .todo) }
-        case .done, .dropped:
-            EmptyView()
         }
     }
 
     /// In a quadrant (parked cards show in the inbox whatever their file says).
     private var inQuadrant: Bool { item.quadrant != nil && item.status != .parked }
 
-    /// Status changes live here, not on drop targets: park / drop in the
-    /// inbox, back to to-do / done in a quadrant (and for anything already
-    /// in progress, wherever it sits).
     @ViewBuilder
     private var menu: some View {
         if item.status == .review {
@@ -453,41 +433,82 @@ struct BacklogRow: View {
             Button("Edit Prompt…") { BacklogReviewState.shared.open(item, mode: .edit) }
         }
         Button("Copy Prompt") { backlog.copyPrompt(item) }
+        Button("Open File") { RecapStore.openFile(item.url) }
         Divider()
-        switch item.status {
-        case .doing:
-            Button("Back to To Do") { backlog.setStatus(item, .todo) }
-            Button("Done") { backlog.markDone(item) }
-            Divider()
-        case .todo:
+        BacklogStatusMenu(item: item) { action in action(backlog, item) }
+        if item.reported == nil, item.status == .todo || (item.status == .doing && workspace == nil) {
             Button("CX Start") { BacklogActions.requestStart(item, store: store, kind: .codex) }
             Button("CC Start") { BacklogActions.requestStart(item, store: store, kind: .claude) }
             Button("Pair Start") { BacklogActions.requestStart(item, store: store, kind: .pair) }
-            if inQuadrant { Button("Done") { backlog.markDone(item) } }
-            Divider()
-        case .review, .parked, .done, .dropped:
-            EmptyView()
         }
+        Divider()
         Menu("Move to Quadrant") {
             ForEach(BacklogQuadrant.allCases.filter { !inQuadrant || $0 != item.quadrant }, id: \.self) { quadrant in
                 Button(BacklogStyle.title(quadrant)) { backlog.place(item.id, in: quadrant, before: nil) }
             }
         }
-        if item.node != nil, item.status != .doing {
-            Button("Back to Map") { backlog.moveToMap(item) }
+        if item.canRemoveFromInbox {
+            Button("Remove from Inbox") { backlog.removeFromInbox(item) }
         }
         if inQuadrant {
             Button("Back to Inbox") { backlog.place(item.id, in: nil, before: nil) }
-        } else {
-            if item.status == .parked {
-                Button("Unpark") { backlog.setStatus(item, .todo) }
-            } else {
-                Button("Park") { BacklogActions.move(item, to: .parked, store: store) }
-            }
-            Button("Drop") { backlog.close(item, as: .dropped) }
         }
         Divider()
         Button("Show in Finder") { backlog.reveal(item) }
+    }
+}
+
+struct BacklogProgressButtons: View {
+    @EnvironmentObject private var store: WorkspaceStore
+    let item: BacklogItem
+    let perform: ((BacklogStore, BacklogItem) -> Void) -> Void
+
+    var body: some View {
+        HStack(spacing: 6) {
+            let workspace = BacklogActions.workspace(for: item, in: store)
+            if let workspace {
+                TUIButton("Go to Workspace", primary: true) { store.revealWorkspaceInMainWindow(workspace.id) }
+            }
+            TUIButton("Done") { perform { $0.markDone($1) } }
+            if workspace != nil {
+                TUIButton("Done and Close") { perform { $0.markDoneAndCloseWorkspace($1, in: store) } }
+            }
+        }
+        .lineLimit(1)
+        .minimumScaleFactor(0.7)
+    }
+}
+
+struct BacklogStatusMenu: View {
+    @EnvironmentObject private var store: WorkspaceStore
+    let item: BacklogItem
+    let perform: ((BacklogStore, BacklogItem) -> Void) -> Void
+
+    var body: some View {
+        if item.reported != nil {
+            Button("Send Back") { perform { $0.setStatus($1, $1.status) } }
+        }
+        if item.status == .doing {
+            Button("Back to To Do") { perform { $0.setStatus($1, .todo) } }
+            if let workspace = BacklogActions.workspace(for: item, in: store) {
+                Button("Go to Workspace") { store.revealWorkspaceInMainWindow(workspace.id) }
+                Button("Done and Close") { perform { $0.markDoneAndCloseWorkspace($1, in: store) } }
+            }
+        }
+        if item.status == .todo || item.status == .doing {
+            Button("Done") { perform { $0.markDone($1) } }
+        }
+        if item.status == .parked {
+            Button("Unpark") { perform { $0.setStatus($1, .todo) } }
+        } else if !item.status.isClosed, item.status != .doing {
+            Button("Park") { perform { $0.setStatus($1, .parked) } }
+        }
+        if !item.status.isClosed, item.status != .doing {
+            Button("Drop") { perform { $0.close($1, as: .dropped) } }
+            Button(item.isPair ? "Unmark Deterministic" : "Mark Deterministic") {
+                perform { $0.setPair($1, !$1.isPair) }
+            }
+        }
     }
 }
 
@@ -714,20 +735,9 @@ enum BacklogStyle {
 
 @MainActor
 enum BacklogActions {
-    /// Right-click menu. A to-do still waiting for review can't skip it:
-    /// moving it forward opens the review card instead.
-    static func move(_ item: BacklogItem, to status: BacklogStatus, store: WorkspaceStore) {
-        guard item.status != status else { return }
-        if status.isClosed {
-            BacklogStore.shared.close(item, as: status)
-            return
-        }
-        if item.status == .review, status == .todo || status == .doing {
-            BacklogReviewState.shared.open(item, mode: .review)
-            return
-        }
-        if status == .doing, !confirmCapacity(for: item) { return }
-        BacklogStore.shared.setStatus(item, status)
+    static func workspace(for item: BacklogItem, in store: WorkspaceStore) -> Workspace? {
+        guard item.status == .doing, let id = item.workspace else { return nil }
+        return store.workspaces.first { $0.id == id && !$0.archived }
     }
 
     /// Returns the new workspace, nil when it didn't start.
@@ -735,13 +745,23 @@ enum BacklogActions {
     static func requestStart(_ item: BacklogItem, store: WorkspaceStore, kind: StartKind = .claude,
                              models: StartModels = StartModels()) -> UUID? {
         let backlog = BacklogStore.shared
+        backlog.reloadIfChanged()
         guard let fresh = backlog.item(id: item.id) else { return nil }
         if fresh.status == .review {
             BacklogReviewState.shared.open(fresh, mode: .review)
             return nil
         }
+        guard workspace(for: fresh, in: store) == nil else { return nil }
+        if let number = backlog.waitingFor(fresh) {
+            let alert = NSAlert()
+            alert.messageText = String(localized: "#\(number) isn't finished yet")
+            alert.informativeText = String(localized: "This to-do follows it. Start anyway?")
+            alert.addButton(withTitle: String(localized: "Start Anyway"))
+            alert.addButton(withTitle: String(localized: "Cancel"))
+            guard alert.runModal() == .alertFirstButtonReturn else { return nil }
+        }
         // Already counted when it's the one in progress being given a workspace.
-        if fresh.status != .doing, !confirmCapacity(for: fresh) { return nil }
+        if fresh.status != .doing, !confirmCapacity() { return nil }
         let result: Result<UUID, BacklogStore.StartError>
         switch kind {
         case .claude: result = backlog.start(fresh, in: store, agent: .claude, models: models)
@@ -750,6 +770,8 @@ enum BacklogActions {
         }
         switch result {
         case let .success(id):
+            ProjectMapStore.shared.reloadIfChanged()
+            store.revealWorkspaceInMainWindow(id)
             return id
         case let .failure(error):
             let alert = NSAlert()
@@ -762,7 +784,7 @@ enum BacklogActions {
 
     /// Warn once when starting would break the limits in Settings.
     /// Returns true to go ahead.
-    static func confirmCapacity(for item: BacklogItem) -> Bool {
+    private static func confirmCapacity() -> Bool {
         let backlog = BacklogStore.shared
         let cap = backlog.capacity
         guard cap.isFull else { return true }

@@ -94,7 +94,11 @@ struct BacklogItem: Identifiable, Equatable {
     /// Shown in the to-do panel. A stage planned on the map stays off the
     /// panel until it's put in the inbox; anything being worked on shows.
     var inPanel: Bool {
-        problem != nil || node == nil || inbox != nil || status == .doing || reported != nil
+        problem != nil || node == nil || inbox != nil || status == .doing
+    }
+
+    var canRemoveFromInbox: Bool {
+        node != nil && inbox != nil && status != .doing && !status.isClosed
     }
 
     /// File name minus `.md` and the `007-` number prefix — the secretary
@@ -247,6 +251,18 @@ enum BacklogDocument {
             lines[i] = newLine
         } else {
             lines.insert(newLine, at: end)
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    static func removeFields(_ text: String, _ keys: Set<String>) throws -> String {
+        var lines = lines(text)
+        let end = try frontmatterEnd(lines)
+        for index in (1..<end).reversed() {
+            let line = lines[index]
+            if let colon = line.firstIndex(of: ":"), keys.contains(String(line[..<colon])) {
+                lines.remove(at: index)
+            }
         }
         return lines.joined(separator: "\n")
     }
@@ -733,6 +749,12 @@ final class BacklogStore: ObservableObject {
 
     func item(id: String) -> BacklogItem? { items.first { $0.id == id } }
 
+    func waitingFor(_ item: BacklogItem) -> Int? {
+        guard item.status == .todo, item.reported == nil, let after = item.after,
+              items.contains(where: { $0.number == after && $0.problem == nil }) else { return nil }
+        return after
+    }
+
     // MARK: Editing
 
     /// Read the file fresh (the agent may have just written it), apply the
@@ -816,9 +838,14 @@ final class BacklogStore: ObservableObject {
     func markDone(_ item: BacklogItem) -> Bool { close(item, as: .done) }
 
     func markDoneAndCloseWorkspace(_ item: BacklogItem, in store: WorkspaceStore) {
-        guard item.status == .doing, let id = item.workspace,
+        let fresh = Self.read(item.url)
+        guard fresh.status == .doing, let id = fresh.workspace, id == item.workspace,
               store.workspaces.contains(where: { $0.id == id && !$0.archived }) else { return }
-        store.deleteWorkspace(id) { markDone(item) }
+        store.deleteWorkspace(id) {
+            let current = Self.read(fresh.url)
+            guard current.status == .doing, current.workspace == id else { return false }
+            return markDone(current)
+        }
     }
 
     /// 完成 or 放弃: set the status and the `closed` time, then move the
@@ -1105,21 +1132,18 @@ final class BacklogStore: ObservableObject {
     /// Map → panel: on today's list. Keeps everything else as it is.
     @discardableResult
     func moveToInbox(_ item: BacklogItem, now: Date = Date()) -> Bool {
-        guard item.inbox == nil else { return true }
+        let fresh = Self.read(item.url)
+        guard fresh.problem == nil, !fresh.status.isClosed else { return false }
+        guard fresh.inbox == nil else { return true }
         return rewrite(item) { try BacklogDocument.setField($0, "inbox", Self.minuteString(now)) }
     }
 
-    /// Panel → map: off the panel again (and out of its quadrant). Only for
-    /// to-dos on the map that nobody is working on.
     @discardableResult
-    func moveToMap(_ item: BacklogItem) -> Bool {
-        guard item.node != nil, item.status != .doing else { return false }
+    func removeFromInbox(_ item: BacklogItem) -> Bool {
+        let fresh = Self.read(item.url)
+        guard fresh.canRemoveFromInbox else { return false }
         knownPlacement[item.id] = nil
-        return rewrite(item) { text in
-            var text = try BacklogDocument.setField(text, "inbox", "")
-            text = try BacklogDocument.setField(text, "quadrant", "")
-            return try BacklogDocument.setField(text, "rank", "")
-        }
+        return rewrite(item) { try BacklogDocument.removeFields($0, ["inbox", "quadrant", "rank"]) }
     }
 
     /// Planned on the map, not in the panel yet.

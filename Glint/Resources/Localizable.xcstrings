@@ -10663,13 +10663,35 @@
         }
       }
     },
-    "Back to Map": {
+    "Remove from Inbox": {
       "extractionState": "manual",
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "移回地图"
+            "value": "移出收件箱"
+          }
+        }
+      }
+    },
+    "Mark Deterministic": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "标为确定性任务"
+          }
+        }
+      }
+    },
+    "Unmark Deterministic": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取消确定性任务"
           }
         }
       }

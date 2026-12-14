@@ -8,19 +8,21 @@ final class BacklogReviewState: ObservableObject {
     static let shared = BacklogReviewState()
 
     enum Mode { case review, edit }
+    enum Host { case panel, map }
 
     struct Request: Equatable {
         let itemID: String
         let mode: Mode
+        let host: Host
     }
 
     @Published var request: Request?
     /// The "new to-do" card is open.
     @Published var composing = false
 
-    func open(_ item: BacklogItem, mode: Mode) {
+    func open(_ item: BacklogItem, mode: Mode, host: Host = .panel) {
         composing = false
-        request = Request(itemID: item.id, mode: item.status == .review ? .review : mode)
+        request = Request(itemID: item.id, mode: item.status == .review ? .review : mode, host: host)
     }
 
     func compose() {
@@ -76,7 +78,8 @@ struct BacklogReviewView: View {
             if let item {
                 header(item, tui)
                 TUIRule()
-                content(item, tui)
+                ScrollView { content(item, tui) }
+                    .frame(maxHeight: 450)
                 TUIRule()
                 footer(item)
             } else {
@@ -89,7 +92,7 @@ struct BacklogReviewView: View {
         }
         .font(tui.font)
         .foregroundStyle(TUIStyle.fg)
-        .frame(width: 860)
+        .frame(maxWidth: 860)
         .background(Theme.bgPane)
         .background(NoDragSurface())
         .overlay(Rectangle().strokeBorder(TUIStyle.dim, lineWidth: 1))
@@ -187,24 +190,24 @@ struct BacklogReviewView: View {
     }
 
     private func footer(_ item: BacklogItem) -> some View {
-        HStack(spacing: 10) {
+        VStack(alignment: .trailing, spacing: 8) {
             Text("Only the handoff prompt section is saved. Click outside to close; your edits stay until you cancel.")
                 .foregroundStyle(TUIStyle.dimmer)
                 .lineLimit(2)
-            Spacer()
-            TUIButton(verbatim: "Esc " + String(localized: "Cancel")) { BacklogReviewState.shared.discard() }
-                .keyboardShortcut(.cancelAction)
-            if request.mode == .review {
-                // ↩ approves only while the cursor isn't in the prompt, where
-                // it has to stay a newline.
-                TUIButton(verbatim: "↩ " + String(localized: "Approve")) { approve(item, start: nil) }
-                    .keyboardShortcut(editorFocused ? nil : .defaultAction)
-                StartKindButtons(lead: "Approve, then", primary: StartKind.primary(for: item)) { kind, models in
-                    approve(item, start: kind, models: models)
+            HStack(spacing: 10) {
+                Spacer(minLength: 0)
+                TUIButton(verbatim: "Esc " + String(localized: "Cancel")) { BacklogReviewState.shared.discard() }
+                    .keyboardShortcut(.cancelAction)
+                if request.mode == .review {
+                    TUIButton(verbatim: "↩ " + String(localized: "Approve")) { approve(item, start: nil) }
+                        .keyboardShortcut(editorFocused ? nil : .defaultAction)
+                    StartKindButtons(lead: "Approve, then", primary: StartKind.primary(for: item), shortcut: true) { kind, models in
+                        approve(item, start: kind, models: models)
+                    }
+                } else {
+                    TUIButton(verbatim: "⌘↩ " + String(localized: "Save"), primary: true) { save(item) }
+                        .keyboardShortcut(.return, modifiers: .command)
                 }
-            } else {
-                TUIButton(verbatim: "⌘↩ " + String(localized: "Save"), primary: true) { save(item) }
-                    .keyboardShortcut(.return, modifiers: .command)
             }
         }
         .padding(.horizontal, 18)
@@ -220,6 +223,7 @@ struct BacklogReviewView: View {
     /// `start` nil = approve only; otherwise approve and start that way.
     private func approve(_ item: BacklogItem, start kind: StartKind?, models: StartModels = StartModels()) {
         guard backlog.approve(item, prompt: draft) else { failed = true; return }
+        ProjectMapStore.shared.reloadIfChanged()
         BacklogReviewState.shared.discard()
         if let kind, let fresh = backlog.item(id: item.id) {
             // Let the card leave before a capacity alert can appear.
@@ -231,6 +235,7 @@ struct BacklogReviewView: View {
 
     private func save(_ item: BacklogItem) {
         guard !edited || backlog.savePrompt(item, draft) else { failed = true; return }
+        ProjectMapStore.shared.reloadIfChanged()
         BacklogReviewState.shared.discard()
     }
 }
@@ -389,7 +394,7 @@ struct BacklogNewView: View {
             TUIButton("Add") { add(start: nil) }
                 .opacity(canAdd ? 1 : 0.4)
             // A new to-do is never a pair one yet, so CC 开工 leads.
-            StartKindButtons(lead: "Add, then", primary: .claude) { add(start: $0, models: $1) }
+            StartKindButtons(lead: "Add, then", primary: .claude, shortcut: true) { add(start: $0, models: $1) }
                 .opacity(canAdd ? 1 : 0.4)
         }
         .padding(.horizontal, 18)
@@ -455,14 +460,15 @@ struct BacklogNewView: View {
 /// Fork: `通过并 [CX 开工] [CC 开工] [双终端开工]` at the foot of the review
 /// and new-to-do cards. Same three buttons, order and highlighted one as a
 /// 待办 card; ⌘↩ goes with the highlighted one.
-private struct StartKindButtons: View {
-    let lead: LocalizedStringKey
+struct StartKindButtons: View {
+    var lead: LocalizedStringKey?
     let primary: StartKind
+    var shortcut = false
     let start: (StartKind, StartModels) -> Void
 
     var body: some View {
-        HStack(spacing: 10) {
-            Text(lead).foregroundStyle(TUIStyle.dim)
+        HStack(spacing: 6) {
+            if let lead { Text(lead).foregroundStyle(TUIStyle.dim) }
             button(.codex)
             button(.claude)
             button(.pair)
@@ -472,7 +478,7 @@ private struct StartKindButtons: View {
 
     /// Hover for the model menu; a click (or ⌘↩) uses the default model.
     private func button(_ kind: StartKind) -> some View {
-        TUIStartButton(kind: kind, primary: kind == primary, shortcut: kind == primary) { start(kind, $0) }
+        TUIStartButton(kind: kind, primary: kind == primary, shortcut: shortcut && kind == primary) { start(kind, $0) }
     }
 }
 
