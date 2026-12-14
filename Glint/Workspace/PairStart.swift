@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 /// Fork: 双终端开工 — a to-do with a clear finish line (`mode: pair`) run
@@ -122,6 +123,21 @@ struct PairRun {
     var sessionFile: URL { directory.appendingPathComponent("\(number).session") }
     var roundFile: URL { directory.appendingPathComponent("\(number).round") }
     var lastMessageFile: URL { directory.appendingPathComponent("\(number).last.md") }
+
+    var lockFile: URL { directory.appendingPathComponent("\(number).lock") }
+
+    /// `glint pair run` holds an exclusive flock throughout one round. On
+    /// Darwin F_GETLK sees that lock without taking a competing lock, which
+    /// would occasionally make the CLI's nonblocking start fail.
+    var isRunning: Bool {
+        let fd = open(lockFile.path, O_RDONLY | O_CLOEXEC)
+        guard fd >= 0 else { return false }
+        defer { close(fd) }
+        var query = flock()
+        query.l_type = Int16(F_RDLCK)
+        query.l_whence = Int16(SEEK_SET)
+        return fcntl(fd, F_GETLK, &query) == 0 && query.l_type == F_WRLCK
+    }
 
     /// Fresh: a new Codex session and an empty log. Otherwise (reopening a
     /// pair in progress) the session carries on and the log grows.

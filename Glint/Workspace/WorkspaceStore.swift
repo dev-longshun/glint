@@ -2017,6 +2017,7 @@ final class WorkspaceStore: ObservableObject {
 
     private var saveCancellable: AnyCancellable?
     private var gitWatcherCancellable: AnyCancellable?
+    private var pairActivityTimer: AnyCancellable?
     private var fallbackTimer: Timer?
     private var fallbackGitTick = 0
     private var observerTokens: [NSObjectProtocol] = []
@@ -2105,6 +2106,12 @@ final class WorkspaceStore: ObservableObject {
             .debounce(for: .milliseconds(500), scheduler: DispatchQueue.main)
             .sink { [weak self] _ in self?.syncGitWatchers() }
         syncGitWatchers()
+
+        // The pair worker runs outside the log pane's PTY and has no hooks.
+        pairActivityTimer = Timer.publish(every: 1, on: .main, in: .common)
+            .autoconnect().sink { [weak self] now in
+                self?.refreshPairWorkers(registry: .shared, now: now)
+            }
 
         // Shell integration drives normal cwd/process/git updates. This slow,
         // active-app-only timer is a correctness fallback for shells without
@@ -3542,7 +3549,7 @@ final class WorkspaceStore: ObservableObject {
            Self.agentKind(named: name) != nil {
             return true
         }
-        if let s = paneAgentState[key]?.status,
+        if let s = reportedAgentState(key)?.status,
            s == .thinking || s == .tool || s == .compacting || s == .needsPermission {
             return true
         }
@@ -3690,7 +3697,7 @@ final class WorkspaceStore: ObservableObject {
             for tab in ws.tabs {
                 for paneID in tab.root.leaves {
                     let key = WorkspacePaneKey(workspace: ws.id, pane: paneID)
-                    guard let rank = paneAgentState[key]?.status.attentionRank,
+                    guard let rank = summaryAgentState(key)?.status.attentionRank,
                           rank < PaneAgentStatus.sinkAttentionRank,   // ignore sinks (idle/thinking/…)
                           rank < bestRank else { continue }
                     bestRank = rank
@@ -3734,7 +3741,7 @@ final class WorkspaceStore: ObservableObject {
                     "hibernated": hibernatedAgentPanes.contains(key),
                 ]
                 if let cwd = pane.workingDirectory { entry["cwd"] = cwd }
-                if let st = paneAgentState[key] {
+                if let st = reportedAgentState(key) {
                     entry["agent"] = st.status.rawValue
                     entry["agentKind"] = st.kind.rawValue
                     entry["agentSince"] = ISO8601DateFormatter().string(from: st.turnStartedAt)
@@ -3980,7 +3987,7 @@ final class WorkspaceStore: ObservableObject {
     /// pane's CPU covers everything under the agent; otherwise only background
     /// jobs count, so MCP chatter can't hold a finished or blocked agent.
     func lidAwakePanes() -> [LidAwakePaneSample] {
-        paneAgentState.map { key, state in
+        var samples = paneAgentState.map { key, state in
             let view = surfaceViews[key]
             let working = state.status == .thinking || state.status == .tool
                 || state.status == .compacting
@@ -3994,6 +4001,16 @@ final class WorkspaceStore: ObservableObject {
                     ? view?.foregroundChildrenCPUNanoseconds() : backgroundCPU,
                 backgroundJobRunning: backgroundCPU != nil)
         }
+        for (id, worker) in activity.pairWorkers {
+            let log = WorkspacePaneKey(workspace: id, pane: PairStart.logPane)
+            let reviewer = WorkspacePaneKey(workspace: id, pane: PairStart.reviewerPane)
+            // Codex is Claude's background job; tail's CPU says nothing about progress.
+            samples.append(LidAwakePaneSample(
+                handle: Self.paneHandle(log), status: worker.status, updatedAt: worker.updatedAt,
+                agentAlive: true, childCPUNanoseconds: surfaceViews[reviewer]?.backgroundJobsCPUNanoseconds(),
+                backgroundJobRunning: false))
+        }
+        return samples
     }
 
     func deliverConfirmation(_ text: String, toPane pane: String,
@@ -4092,7 +4109,7 @@ final class WorkspaceStore: ObservableObject {
                         "selected": workspace.id == selectedWorkspaceID && pane.id == focusedPane,
                     ]
                     if let cwd = pane.workingDirectory { value["cwd"] = cwd }
-                    if let state = paneAgentState[key] { value["agent"] = state.status.rawValue }
+                    if let state = reportedAgentState(key) { value["agent"] = state.status.rawValue }
                     return value
                 }
             return [
@@ -5678,10 +5695,41 @@ extension WorkspaceStore: LidAwakeHost {}
 final class PaneActivityStore: ObservableObject {
     @Published var paneProcesses: [WorkspaceStore.WorkspacePaneKey: String] = [:]
     @Published var paneAgentState: [WorkspaceStore.WorkspacePaneKey: PaneAgentState] = [:]
+    @Published var pairWorkers: [UUID: PaneAgentState] = [:]
     @Published var hibernatedAgentPanes: Set<WorkspaceStore.WorkspacePaneKey> = []
 }
 
 extension WorkspaceStore {
+    /// Keep background Codex out of the hook/session table: the left pane
+    /// runs tail, so foreground reconciliation would clear its state.
+    func refreshPairWorkers(registry: PairRegistry, now: Date = Date()) {
+        var running: [UUID: PaneAgentState] = [:]
+        for ws in workspaces where !ws.archived {
+            guard ws.panes[PairStart.reviewerPane] != nil,
+                  let left = ws.panes[PairStart.logPane], left.lastAgent == nil,
+                  let run = registry.run(for: ws.id), run.isRunning else { continue }
+            // The CLI rewrites .round once per invocation, even on resume.
+            let start = (try? run.roundFile.resourceValues(forKeys: [.contentModificationDateKey]))?
+                .contentModificationDate ?? activity.pairWorkers[ws.id]?.turnStartedAt ?? now
+            running[ws.id] = PaneAgentState(kind: .codex, status: .tool, updatedAt: start)
+        }
+        guard running != activity.pairWorkers else { return }
+        activity.pairWorkers = running
+        LidAwakeController.shared.agentActivityChanged()
+    }
+
+    private func reportedAgentState(_ key: WorkspacePaneKey) -> PaneAgentState? {
+        if key.pane == PairStart.logPane, let worker = activity.pairWorkers[key.workspace] { return worker }
+        return paneAgentState[key]
+    }
+
+    /// A reviewer's Stop while waiting for its worker isn't a workspace
+    /// completion. Keep the actual hook visible in per-pane reports.
+    private func summaryAgentState(_ key: WorkspacePaneKey) -> PaneAgentState? {
+        if key.pane == PairStart.reviewerPane, activity.pairWorkers[key.workspace] != nil { return nil }
+        return reportedAgentState(key)
+    }
+
     /// Best attention rank across the panes that are actually present in this
     /// workspace's tab layout. This deliberately does not reuse `agentSummary`:
     /// that method chooses the status-dot winner, where an active `.thinking`
@@ -5690,7 +5738,7 @@ extension WorkspaceStore {
     func attentionRank(for workspace: Workspace) -> Int {
         let statuses = workspace.tabs.flatMap { tab in
             tab.root.leaves.compactMap { paneID in
-                paneAgentState[WorkspacePaneKey(workspace: workspace.id, pane: paneID)]?.status
+                summaryAgentState(WorkspacePaneKey(workspace: workspace.id, pane: paneID))?.status
             }
         }
         return PaneAgentStatus.bestAttentionRank(in: statuses)
@@ -5710,7 +5758,7 @@ extension WorkspaceStore {
         var best: (status: PaneAgentStatus, since: Date, updatedAt: Date)?
         for paneID in workspace.panes.keys {
             let key = WorkspacePaneKey(workspace: workspace.id, pane: paneID)
-            guard let entry = paneAgentState[key] else { continue }
+            guard let entry = summaryAgentState(key) else { continue }
             // `since` is the turn start (not last status change) so the sidebar
             // timer shows total turn elapsed time, not per-tool-call time.
             if let cur = best {
@@ -5755,7 +5803,7 @@ extension WorkspaceStore {
         var out: [AgentPaneInfo] = []
         for (idx, item) in ordered.enumerated() {
             let key = WorkspacePaneKey(workspace: workspaceID, pane: item.pane)
-            guard let e = paneAgentState[key], e.status != .idle else { continue }
+            guard let e = reportedAgentState(key), e.status != .idle else { continue }
             out.append(AgentPaneInfo(paneID: item.pane, number: idx + 1,
                                      label: item.label, kind: e.kind,
                                      status: e.status, since: e.turnStartedAt,
@@ -5829,7 +5877,7 @@ extension WorkspaceStore {
         var best: PaneAgentStatus?
         for paneID in tab.root.leaves {
             let key = WorkspacePaneKey(workspace: workspace.id, pane: paneID)
-            guard let entry = paneAgentState[key] else { continue }
+            guard let entry = summaryAgentState(key) else { continue }
             best = mergeStatus(best, entry.status)
         }
         return best
@@ -5866,7 +5914,7 @@ extension WorkspaceStore {
         var bestAgent: PaneAgentState?
         for paneID in paneIDs {
             let key = WorkspacePaneKey(workspace: workspaceID, pane: paneID)
-            guard let entry = paneAgentState[key] else { continue }
+            guard let entry = summaryAgentState(key) else { continue }
             guard let cur = bestAgent else { bestAgent = entry; continue }
             let (curRank, newRank) = (statusRank(cur.status), statusRank(entry.status))
             if newRank > curRank || (newRank == curRank && entry.updatedAt > cur.updatedAt) {
