@@ -139,16 +139,35 @@ struct PairRun {
         return fcntl(fd, F_GETLK, &query) == 0 && query.l_type == F_WRLCK
     }
 
+    /// Reopening an existing run keeps its endpoint/model even if the start menu
+    /// is back on its default selection. Invalid saved bindings must not fall back.
+    func savedProvider() throws -> TaskProviderBinding? {
+        guard FileManager.default.fileExists(atPath: specFile.path) else { return nil }
+        guard let object = try JSONSerialization.jsonObject(with: Data(contentsOf: specFile)) as? [String: Any] else {
+            throw TaskProviderError.invalidBinding
+        }
+        guard let value = object["provider"] else { return nil }
+        guard let data = try? JSONSerialization.data(withJSONObject: value),
+              let binding = try? JSONDecoder().decode(TaskProviderBinding.self, from: data),
+              binding.app == .codex else { throw TaskProviderError.invalidBinding }
+        return binding
+    }
+
     /// Fresh: a new Codex session and an empty log. Otherwise (reopening a
     /// pair in progress) the session carries on and the log grows.
     /// `codexModel` goes in `N.json` as `model`; `glint pair run` passes it
     /// to `codex exec --model`. nil = Codex's own setting.
-    func prepare(project: String, fresh: Bool, codexModel: String? = nil) -> Bool {
+    func prepare(project: String, fresh: Bool, codexModel: String? = nil, codexProvider: TaskProviderBinding? = nil) -> Bool {
         let fm = FileManager.default
         do {
             try fm.createDirectory(at: directory, withIntermediateDirectories: true)
-            var object = ["project": project]
-            if let codexModel, !codexModel.isEmpty { object["model"] = codexModel }
+            let provider = fresh ? codexProvider : try savedProvider() ?? codexProvider
+            let model = provider?.model ?? codexModel
+            var object: [String: Any] = ["project": project]
+            if let model, !model.isEmpty { object["model"] = model }
+            if let provider {
+                object["provider"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(provider))
+            }
             let spec = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
             try spec.write(to: specFile, options: .atomic)
             if fresh {

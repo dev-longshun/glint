@@ -281,6 +281,8 @@ struct Pane: Identifiable, Codable {
     /// mode. Only whitelisted flags (see `PaneAgentKind.permissionFlags`);
     /// same drop-on-agent-exit lifecycle as `sessionIds`.
     var launchFlags: [String: [String]]
+    /// A task's endpoint/model snapshot; credentials are resolved only by the CLI.
+    var taskProvider: TaskProviderBinding?
     /// Fork: command typed into the shell every time this pane's surface is
     /// created (app restart, reopen after idle-offline). Unlike the one-shot
     /// `pendingInitialInput` it is persisted, and it wins over agent resume.
@@ -294,7 +296,7 @@ struct Pane: Identifiable, Codable {
 
     private enum CodingKeys: String, CodingKey {
         case id, title, workingDirectory, lastAgent, sessionIds, codexHome, launchFlags
-        case startupCommand, parkedResume
+        case startupCommand, parkedResume, taskProvider
     }
 
     /// Field shape from the first cut of #45 (one Optional per agent). Read
@@ -327,6 +329,7 @@ struct Pane: Identifiable, Codable {
         self.launchFlags = try c.decodeIfPresent([String: [String]].self, forKey: .launchFlags) ?? [:]
         self.startupCommand = try c.decodeIfPresent(String.self, forKey: .startupCommand)
         self.parkedResume = try c.decodeIfPresent(ParkedPaneResume.self, forKey: .parkedResume)
+        self.taskProvider = try c.decodeIfPresent(TaskProviderBinding.self, forKey: .taskProvider)
         if let map = try c.decodeIfPresent([String: String].self, forKey: .sessionIds) {
             self.sessionIds = map
         } else {
@@ -357,6 +360,7 @@ struct Pane: Identifiable, Codable {
         try c.encodeIfPresent(codexHome, forKey: .codexHome)
         try c.encodeIfPresent(startupCommand, forKey: .startupCommand)
         try c.encodeIfPresent(parkedResume, forKey: .parkedResume)
+        try c.encodeIfPresent(taskProvider, forKey: .taskProvider)
         // Skip the key entirely when there's nothing to remember — most
         // panes never see an agent, and an empty `{}` on every pane would
         // be persistent noise in the autosave file.
@@ -2425,7 +2429,8 @@ final class WorkspaceStore: ObservableObject {
             captured: pane.launchFlags[kind.rawValue] ?? [],
             alwaysSkip: alwaysSkipPermissionsOnRestore(for: kind))
         return kind.restoreCommand(sessionId: sessionId, codexHome: pane.codexHome,
-                                   launchFlags: flags)
+                                   launchFlags: flags, provider: pane.taskProvider,
+                                   helper: ControlCLIIntegration.executableURL.path)
     }
 
     func surfaceView(workspaceID: UUID, paneID: PaneID, cwd: String?) -> GhosttySurfaceView {
@@ -3756,13 +3761,16 @@ final class WorkspaceStore: ObservableObject {
     /// (no folder dedupe: a task gets its own workspace even when the project
     /// already has one), names it, and switches to it.
     func controlCreateWorkspace(cwd: String, name: String?,
-                                initialInput: String? = nil) -> Result<(workspace: UUID, pane: String), WorkspaceControlError> {
+                                initialInput: String? = nil, provider: TaskProviderBinding? = nil) -> Result<(workspace: UUID, pane: String), WorkspaceControlError> {
         guard let directory = WebRemoteProjectPath.resolveExistingDirectory(cwd) else {
             return .failure(.invalidPath)
         }
         let trimmed = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard trimmed.count <= 100 else { return .failure(.badRequest) }
         let wsID = appendFolderWorkspace(directory, initialInput: initialInput)
+        if let index = workspaces.firstIndex(where: { $0.id == wsID }) {
+            workspaces[index].panes[PaneID(value: 0)]?.taskProvider = provider
+        }
         if !trimmed.isEmpty { renameWorkspace(wsID, to: trimmed) }
         return .success((wsID, "\(wsID.uuidString):0"))
     }
@@ -3772,7 +3780,8 @@ final class WorkspaceStore: ObservableObject {
     /// right (`PairStart.reviewerPane`), which gets the keyboard. Same
     /// folder and naming as `controlCreateWorkspace`.
     func controlCreatePairWorkspace(cwd: String, name: String?, run: PairRun,
-                                    reviewerInput: String) -> Result<UUID, WorkspaceControlError> {
+                                    reviewerInput: String, reviewerProvider: TaskProviderBinding? = nil,
+                                    workerProvider: TaskProviderBinding? = nil) -> Result<UUID, WorkspaceControlError> {
         let created = controlCreateWorkspace(cwd: cwd, name: name, initialInput: PairStart.logCommandLine(run.logFile))
         guard case let .success(made) = created else {
             if case let .failure(error) = created { return .failure(error) }
@@ -3783,8 +3792,10 @@ final class WorkspaceStore: ObservableObject {
               let t = workspaces[i].selectedTabIndex else { return .failure(.badRequest) }
         let left = PairStart.logPane, right = PairStart.reviewerPane
         workspaces[i].panes[left]?.pairRun = run
+        workspaces[i].panes[left]?.taskProvider = workerProvider
         let cwd = workspaces[i].panes[left]?.workingDirectory
         workspaces[i].panes[right] = Pane(id: right, title: "zsh", workingDirectory: cwd)
+        workspaces[i].panes[right]?.taskProvider = reviewerProvider
         workspaces[i].nextPaneSeq = max(workspaces[i].nextPaneSeq, right.value + 1)
         workspaces[i].tabs[t].root = .split(direction: .horizontal, ratio: 0.5, a: .leaf(left), b: .leaf(right))
         workspaces[i].tabs[t].focusedPane = right

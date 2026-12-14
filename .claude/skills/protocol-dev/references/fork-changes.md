@@ -170,3 +170,13 @@
    - `scripts/publish-ghosttykit.sh` 默认把新包发到 `dev-longshun/glint`，仓库名写入 `scripts/ghosttykit-checksums.txt` 第 4 列。没有第 4 列时，`scripts/setup-ghosttykit.sh` 默认从 `chenbstack/glint` 下载。两个脚本都优先用 `GHOSTTYKIT_RELEASE_REPO`。
    - 上游若改 `.gitmodules`，保留我们的 URL。上游若改子模块指针，先把 `chenbstack/ghostty` 的新提交合进我们 fork 的 `glint-dev`，保留 `string.zig` 修复，再用 `scripts/build-ghosttykit.sh` 和 `scripts/publish-ghosttykit.sh` 自行构建发包。
    - 更换子模块指针时同步更新 `GhosttyResources/.ghostty-sha`，CI 的 `scripts/verify-ghostty-resources.sh` 会核对两者。子模块的 `terminfo` 或 `shell-integration` 有变化时还要重新拷贝资源；只改引擎代码时只更新标记。
+
+
+23. **按任务绑定 CC Switch 中转站（#207）**
+   - `AssistantSettings.StartProviderSettings` 在各自开工模型旁配置「可选中转站」和「默认中转站」；`StartProviderPreferences` 的 UserDefaults 仅存 ID/显示名称。菜单只列勾选项并预选默认，普通点击、双终端、审核与地图入口共用默认解析；显式「沿用当前配置」可覆盖设置默认。删除项保留名称并提示失效、读取失败启动报错；未安装/数据库不存在时提示并仅提供当前配置，不清除已保存偏好。默认沿用当前配置时命令/环境不变。
+   - `Shared/CCSwitchProviders.swift` 只读 `~/.cc-switch/cc-switch.db`；App 菜单只读对应 app_type 的 ID/名称，CLI 解析 JSON / 内嵌 TOML（固定版本 TOMLDecoder）。禁止调用全局切换、写 CC Switch 或 Claude/Codex 全局配置。
+   - `BacklogPanel.StartModelMenu` 和 `Backlog.StartModels` 透传 Claude / Codex 各自选择，审核、地图入口复用。默认「沿用当前配置」不加任何 provider 参数或环境；选中时模型优先级为显式选择 → provider 默认 → 原开工默认。
+   - `Pane.taskProvider` 持久化 ID、地址、模型映射、请求头名称等非敏感快照；`agentResumeCommand` / `restoreCommand` 共用于重启和休眠唤醒。`PairRun` 的 `N.json` 保存 Codex 绑定，`CLI/main.swift` 首轮及 resume 都使用它；左窗格仍只展示输出。
+   - `CLI/ProviderCommand.swift` 启动时读取凭据；Claude 使用无密钥 `--settings` 和 `glint provider key` 管道，覆盖旧认证 env；Codex 用独立 provider 名、`-c` 和 env_key / env_http_headers。key / 敏感请求头不得进入 argv、持久化、日志或临时文件；`provider dry-run` 只显示参数与打码环境。仅支持直接 CLI 和简单 zsh alias，复杂 shell 包装拒绝执行。
+   - 保留 Codex `CODEX_HOME`、交互式 `--no-daemon`、pair 子进程清除 GLINT_PANE_ID / GLINT_AGENT_SOCK / GLINT_PANE_FILE；provider 删除、配置坏掉、端点或请求头结构变更时停止，不能回退默认站点。普通终端与秘书工作区不参与。
+   - 同步上游时保留两个 target 共用的启动/解析代码、Pane 可选字段和默认分支；测试 `TaskProviderTests` 使用临时 SQLite，不读取真实中转站凭据。

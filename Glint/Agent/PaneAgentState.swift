@@ -164,7 +164,12 @@ enum PaneAgentKind: String, Codable {
     /// the same mode instead of the CLI default. Re-filtered through the
     /// whitelist here, same defense-in-depth as the session id.
     func restoreCommand(sessionId: String?, codexHome: String? = nil,
-                        launchFlags: [String] = []) -> String {
+                        launchFlags: [String] = [], provider: TaskProviderBinding? = nil,
+                        helper: String = "glint") -> String {
+        if let provider, provider.app.rawValue == rawValue {
+            let original = restoreCommand(sessionId: sessionId, launchFlags: launchFlags)
+            return provider.command(original, helper: helper, codexHome: codexHome) + "\n"
+        }
         let validated: String? = sessionId.flatMap {
             PaneAgentKind.isValid(sessionId: $0) ? $0 : nil
         }

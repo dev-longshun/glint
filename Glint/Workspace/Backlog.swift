@@ -991,9 +991,11 @@ final class BacklogStore: ObservableObject {
         case projectMissing(String)
         case createFailed
         case writeFailed
+        case provider(String)
 
         var message: String {
             switch self {
+            case let .provider(message): return message
             case .needsReview: return String(localized: "Review the prompt before starting this to-do.")
             case .parked: return String(localized: "Unpark this to-do before starting it.")
             case .noProject: return String(localized: "This to-do has no project folder.")
@@ -1055,8 +1057,13 @@ final class BacklogStore: ObservableObject {
         if let problem = startProblem(item) { return .failure(problem) }
         guard let project = item.project else { return .failure(.noProject) }
         let raw = (launch ?? BacklogStart.savedCommand(agent)).trimmingCharacters(in: .whitespacesAndNewlines)
-        let model = models.resolved(agent)
-        let command = BacklogStart.withModel(BacklogStart.launchCommand(raw, agent: agent), model)
+        let binding: TaskProviderBinding?
+        do { binding = try models.providerBinding(agent) }
+        catch { return .failure(.provider(error.localizedDescription)) }
+        if binding != nil && raw.isEmpty { return .failure(.provider(TaskProviderError.command.localizedDescription)) }
+        let model = binding?.model ?? models.resolved(agent)
+        let original = BacklogStart.withModel(BacklogStart.launchCommand(raw, agent: agent), model)
+        let command = binding.map { $0.command(original, helper: ControlCLIIntegration.executableURL.path) } ?? original
         var input: String?
         if !command.isEmpty, !item.prompt.isEmpty {
             let file = promptFile(for: item)
@@ -1065,7 +1072,7 @@ final class BacklogStore: ObservableObject {
             }
         }
         let workspaceID: UUID
-        switch store.controlCreateWorkspace(cwd: project, name: item.workspaceName, initialInput: input) {
+        switch store.controlCreateWorkspace(cwd: project, name: item.workspaceName, initialInput: input, provider: binding) {
         case let .success(created): workspaceID = created.workspace
         case .failure: return .failure(.createFailed)
         }
@@ -1075,7 +1082,7 @@ final class BacklogStore: ObservableObject {
         }
         if input != nil {
             store.watchStartPrompt(item.prompt, workspace: workspaceID, pane: PaneID(value: 0))
-            var name = command.split(separator: " ").first.map(String.init) ?? command
+            var name = original.split(separator: " ").first.map(String.init) ?? original
             if let model { name += " (\(model))" }
             flash(String(localized: "Started \(name) with the prompt. It's on the clipboard too."))
         } else {
@@ -1099,17 +1106,23 @@ final class BacklogStore: ObservableObject {
         guard let project = item.project else { return .failure(.noProject) }
         guard let number = item.number else { return .failure(.writeFailed) }
         let run = PairRun(number: number, backlogDirectory: directory)
+        let claudeProvider: TaskProviderBinding?, codexProvider: TaskProviderBinding?
+        do {
+            claudeProvider = try models.providerBinding(.claude)
+            codexProvider = try (item.status == .doing ? run.savedProvider() : nil) ?? models.providerBinding(.codex)
+        } catch { return .failure(.provider(error.localizedDescription)) }
         // A fresh start begins a new Codex session; reopening one in
         // progress carries on with the same one.
         // Codex's model goes in N.json for `glint pair run` to read.
         guard run.prepare(project: project, fresh: item.status != .doing,
-                          codexModel: models.resolved(.codex)) else { return .failure(.writeFailed) }
+                          codexModel: codexProvider?.model ?? models.resolved(.codex), codexProvider: codexProvider) else { return .failure(.writeFailed) }
         let file = PairStart.reviewerPromptFile(for: item, in: directory)
-        let reviewerCommand = BacklogStart.withModel(PairStart.reviewerCommand(reviewer), models.resolved(.claude))
+        let original = BacklogStart.withModel(PairStart.reviewerCommand(reviewer), claudeProvider?.model ?? models.resolved(.claude))
+        let reviewerCommand = claudeProvider.map { $0.command(original, helper: ControlCLIIntegration.executableURL.path) } ?? original
         let reviewerLine = PairStart.reviewerCommandLine(reviewerCommand, promptFile: file)
         let workspaceID: UUID
         switch store.controlCreatePairWorkspace(cwd: project, name: item.workspaceName,
-                                                run: run, reviewerInput: reviewerLine) {
+                                                run: run, reviewerInput: reviewerLine, reviewerProvider: claudeProvider, workerProvider: codexProvider) {
         case let .success(id): workspaceID = id
         case .failure: return .failure(.createFailed)
         }
@@ -1121,7 +1134,7 @@ final class BacklogStore: ObservableObject {
         }
         PairRegistry.shared.invalidate()
         store.watchStartPrompt(prompt, workspace: workspaceID, pane: PairStart.reviewerPane)
-        let name = reviewerCommand.split(separator: " ").first.map(String.init) ?? reviewerCommand
+        let name = original.split(separator: " ").first.map(String.init) ?? original
         flash(String(localized: "Started \(name) to run this with Codex. Codex's output is on the left."))
         return .success(workspaceID)
     }
@@ -1269,10 +1282,34 @@ struct StartModelOption: Codable, Hashable {
 struct StartModels: Equatable {
     var claude: String?
     var codex: String?
+    var claudeProvider: StartProviderSelection
+    var codexProvider: StartProviderSelection
 
-    init(claude: String? = nil, codex: String? = nil) {
+    init(claude: String? = nil, codex: String? = nil, claudeProvider: StartProviderSelection = .configuredDefault, codexProvider: StartProviderSelection = .configuredDefault) {
         self.claude = claude
         self.codex = codex
+        self.claudeProvider = claudeProvider
+        self.codexProvider = codexProvider
+    }
+
+    func providerBinding(_ agent: StartAgent, defaults: UserDefaults = .standard,
+                         providers: CCSwitchProviders = CCSwitchProviders(),
+                         lookup: (TaskProviderApp, String) throws -> TaskProviderBinding = TaskProviders.binding) throws -> TaskProviderBinding? {
+        let app: TaskProviderApp = agent == .claude ? .claude : .codex
+        let selection = agent == .claude ? claudeProvider : codexProvider
+        let id: String
+        switch selection {
+        case .current: return nil
+        case .provider(let selected): id = selected
+        case .configuredDefault:
+            guard let selected = StartProviderPreferences.load(app, defaults: defaults).defaultID else { return nil }
+            let catalog = TaskProviderCatalog.load(app: app, reader: providers)
+            guard catalog.availability != .notInstalled else { return nil }
+            try catalog.validate(selected)
+            id = selected
+        }
+        return try lookup(app, id)
+            .selecting(model: agent == .claude ? claude : codex, fallback: BacklogStart.defaultModel(agent, defaults))
     }
 
     func resolved(_ agent: StartAgent, _ defaults: UserDefaults = .standard) -> String? {

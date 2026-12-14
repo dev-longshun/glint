@@ -10,6 +10,13 @@ import { spawnSync } from 'node:child_process';
 // no Application Support directory is accessed and no hooks are installed.
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const source = fs.readFileSync(path.join(root, 'Glint/Workspace/WorkspaceStore.swift'), 'utf8');
+// Include the real provider payload schema, without CLI/SQLite/TOML launch code.
+const providerSource = fs.readFileSync(path.join(root, 'Shared/TaskProvider.swift'), 'utf8');
+const providerStart = providerSource.indexOf('enum TaskProviderApp:');
+const providerEnd = providerSource.indexOf('    static let environmentKey');
+if (providerStart < 0 || providerEnd < providerStart) {
+  throw new Error('Provider schema extraction markers changed; update the isolated test harness.');
+}
 const modelStart = source.indexOf('enum SplitDirection:');
 const factoryStart = source.indexOf('\nextension Workspace {', modelStart);
 const factoryEnd = source.indexOf('    /// The currently visible tab', factoryStart);
@@ -36,7 +43,8 @@ enum BotRegistry { static func botName(fromStartupCommand command: String?) -> S
 /// Stand in for the Assistant constants Workspace reads.
 enum AssistantWorkspace { static let telegramBotName = "assistant" }
 `;
-const models = stubs + source.slice(modelStart, factoryStart)
+const models = stubs + providerSource.slice(providerStart, providerEnd) + '\n}\n'
+  + source.slice(modelStart, factoryStart)
   + source.slice(factoryStart, factoryEnd) + '\n}\n'
   + 'extension Workspace {\n' + source.slice(selectedTabStart, selectedTabEnd) + '\n}\n'
   + 'enum WorkspaceStore {\n' + source.slice(visibilityStart, visibilityEnd) + '\n}\n';

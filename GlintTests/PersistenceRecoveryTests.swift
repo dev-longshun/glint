@@ -66,6 +66,18 @@ final class PersistenceRecoveryTests: XCTestCase {
         XCTAssertEqual(savedTree["kind"] as? String, "leaf", "the saved repair must remove stale split references")
     }
 
+    func testPaneRecoveryPreservesSurvivingTaskProviderBinding() throws {
+        var workspace = splitWorkspace()
+        let binding = TaskProviderBinding(app: .codex, id: "fixture", name: "Fixture relay",
+                                          baseURL: "https://relay.example.test/v1", model: "task-model",
+                                          headerNames: ["x-openai-actor-authorization"])
+        workspace.panes[PaneID(value: 1)]?.taskProvider = binding
+        let broken = try corruptPanes(in: workspace, ids: [PaneID(value: 0)])
+        let repaired = try XCTUnwrap(Persistence.stripBadPanes(from: broken))
+        let recovered = try XCTUnwrap(JSONDecoder().decode(PersistedState.self, from: repaired).workspaces.first)
+        XCTAssertEqual(recovered.panes[PaneID(value: 1)]?.taskProvider, binding)
+    }
+
     /// Recover a pre-tabs split; no parameters; returns no value and asserts migration has no stale leaves.
     func testStripBadPanesRepairsLegacySplit() throws {
         let workspace = splitWorkspace()

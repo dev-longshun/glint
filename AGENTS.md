@@ -67,6 +67,7 @@ Glint 是**为 AI 代理打造的 macOS 终端**，底层基于 [Ghostty](https:
 20. Windows 版：`windows/`、`build-windows.yml`、`build-dmg.yml` / `ci.yml` 的 `paths-ignore: windows/**`
 21. 项目地图与双终端开工：`ProjectMap`、`MapControl`、`MapLayout`、`MapCanvasView`、`MapWindow`、`PairStart`、`Backlog.swift`、`ControlBridge`、`CLI/main.swift`、`WorkspaceStore`（`watchStartPrompt`、`controlCreatePairWorkspace`）
 22. Ghostty 引擎 fork 与 GhosttyKit 发包：`.gitmodules`、`ghostty/src/config/string.zig`、`scripts/*-ghosttykit.sh`、`GhosttyResources/.ghostty-sha`
+23. 按任务绑定 CC Switch 中转站：`Shared/CCSwitchProviders`、`Shared/TaskProvider`、`CLI/ProviderCommand`、`Backlog` / `PairStart` / `WorkspaceStore` / `PaneAgentState`、开工菜单（默认不变、凭据仅进程内）
 
 上游给 `ShortcutID` 加默认键时不得与 ⌘R、⌘⇧O、⌘⇧M 冲突；给 `PaneAgentKind` / `PaneAgentStatus` 加 case 时补 `launchFlagSpecs`、`skipPermissionFlags`、`LidAwakePolicy.classify` 的 switch 分支。
 

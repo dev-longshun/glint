@@ -11401,6 +11401,346 @@
           }
         }
       }
+    },
+    "Cannot read the CC Switch provider database.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cannot read the CC Switch provider database."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法读取 CC Switch 中转站数据库。"
+          }
+        }
+      }
+    },
+    "Provider": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Provider"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "中转站"
+          }
+        }
+      }
+    },
+    "Start with provider model": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Start with provider model"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用中转站默认模型开工"
+          }
+        }
+      }
+    },
+    "The provider configuration is invalid or unsupported.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The provider configuration is invalid or unsupported."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "中转站配置无效或暂不支持，已停止启动。"
+          }
+        }
+      }
+    },
+    "The provider endpoint or header configuration changed. Start a new task to use it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The provider endpoint or header configuration changed. Start a new task to use it."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "中转站地址或请求头配置已变化，请新开任务使用新配置。"
+          }
+        }
+      }
+    },
+    "The selected CC Switch provider no longer exists.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The selected CC Switch provider no longer exists."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "所选的 CC Switch 中转站已不存在。"
+          }
+        }
+      }
+    },
+    "The selected provider has no usable credentials.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The selected provider has no usable credentials."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "所选中转站没有可用凭据，已停止启动。"
+          }
+        }
+      }
+    },
+    "The task provider binding is missing or invalid.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The task provider binding is missing or invalid."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "任务的中转站绑定缺失或无效，已停止启动。"
+          }
+        }
+      }
+    },
+    "This launch command cannot be isolated. Use claude or codex with arguments, or a simple alias.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This launch command cannot be isolated. Use claude or codex with arguments, or a simple alias."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法隔离这条启动命令。请使用 claude、codex 加参数，或指向它们的简单别名。"
+          }
+        }
+      }
+    },
+    "Use current configuration": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use current configuration"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "沿用当前配置"
+          }
+        }
+      }
+    },
+    "Use provider model": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use provider model"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用中转站默认模型"
+          }
+        }
+      }
+    },
+    "Providers for CC Start": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Providers for CC Start"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CC 开工可选中转站"
+          }
+        }
+      }
+    },
+    "Providers for CX Start": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Providers for CX Start"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CX 开工可选中转站"
+          }
+        }
+      }
+    },
+    "Select which CC Switch providers appear in start menus.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Select which CC Switch providers appear in start menus."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "勾选开工菜单中可用的 CC Switch 中转站。"
+          }
+        }
+      }
+    },
+    "Refresh Providers": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Refresh Providers"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "刷新中转站"
+          }
+        }
+      }
+    },
+    "Default provider": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Default provider"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "默认中转站"
+          }
+        }
+      }
+    },
+    "Unavailable provider": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unavailable provider"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "中转站不可用"
+          }
+        }
+      }
+    },
+    "CC Switch database not found. Starts use the current configuration.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CC Switch database not found. Starts use the current configuration."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未找到 CC Switch 数据库。开工将沿用当前配置。"
+          }
+        }
+      }
+    },
+    "Cannot read CC Switch. Selected providers will stop with an error at start.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cannot read CC Switch. Selected providers will stop with an error at start."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法读取 CC Switch。选择中转站开工时将报错停止。"
+          }
+        }
+      }
+    },
+    "A selected provider was deleted in CC Switch. Choose another provider or use the current configuration.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A selected provider was deleted in CC Switch. Choose another provider or use the current configuration."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已勾选的中转站已在 CC Switch 中删除。请选择其他中转站或沿用当前配置。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

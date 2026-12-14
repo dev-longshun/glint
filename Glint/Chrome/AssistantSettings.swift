@@ -63,6 +63,7 @@ struct AssistantCard: View {
                 defaultPicker(list: claudeModels, selection: $claudeDefault)
             }
             StartModelListEditor(text: $claudeModels, placeholder: "claude-opus-5-5")
+            StartProviderSettings(app: .claude)
             SettingsDivider()
             SettingsRow("Command for CX Start",
                         subtitle: "CX Start runs this with the prompt instead, e.g. codex, cx. Glint adds --no-daemon, or it can't see Codex's status. Leave empty to copy the prompt instead.") {
@@ -77,6 +78,7 @@ struct AssistantCard: View {
                 defaultPicker(list: codexModels, selection: $codexDefault)
             }
             StartModelListEditor(text: $codexModels, placeholder: "gpt-6.3-astra")
+            StartProviderSettings(app: .codex)
         }
         .onAppear { backlog.reload() }
     }
@@ -171,4 +173,63 @@ private struct StartModelListEditor: View {
         let encoded = BacklogStart.encodeModels(options)
         if encoded != text { text = encoded }
     }
+}
+
+private struct StartProviderSettings: View {
+    let app: TaskProviderApp
+    @AppStorage private var saved: String
+    @State private var catalog: TaskProviderCatalog?
+
+    init(app: TaskProviderApp) {
+        self.app = app
+        _saved = AppStorage(wrappedValue: StartProviderPreferences().encoded, StartProviderPreferences.key(app))
+    }
+
+    private var preferences: StartProviderPreferences { .decode(saved) }
+
+    var body: some View {
+        SettingsDivider()
+        SettingsRow(app == .claude ? "Providers for CC Start" : "Providers for CX Start",
+                    subtitle: "Select which CC Switch providers appear in start menus.") {
+            Button("Refresh Providers") { refresh() }
+        }
+        if let catalog {
+            let selected = catalog.selected(preferences)
+            let rows = catalog.providers + selected.filter { saved in !catalog.providers.contains { $0.id == saved.id } }
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(rows) { provider in
+                    Toggle(isOn: Binding(get: { selected.contains { $0.id == provider.id } }, set: { enabled in
+                        var updated = preferences
+                        updated.setEnabled(provider, enabled)
+                        saved = updated.encoded
+                    })) {
+                        Text(verbatim: catalog.label(provider))
+                    }
+                    .toggleStyle(.checkbox)
+                }
+                if let warning = catalog.warning(preferences) {
+                    Text(warning).font(.system(size: 11)).foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.bottom, 11)
+            SettingsRow("Default provider") {
+                GlintDropdown(selection: Binding(get: { preferences.defaultID ?? "" }, set: { id in
+                    var updated = preferences
+                    updated.defaultID = id.isEmpty ? nil : id
+                    saved = updated.encoded
+                }), items: [(value: "", label: String(localized: "Use current configuration"))]
+                    + selected.map { (value: $0.id, label: catalog.label($0)) }, listWidth: 240)
+            }
+        } else {
+            ProgressView().controlSize(.small).padding(.horizontal, 14)
+        }
+        // Refresh on return from CC Switch; never rewrite or silently clear saved IDs.
+        Color.clear.frame(height: 0)
+            .task { refresh() }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in refresh() }
+    }
+
+    private func refresh() { catalog = TaskProviderCatalog.load(app: app) }
 }

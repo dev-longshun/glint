@@ -879,16 +879,6 @@ struct TUIStartButton: View {
         }
     }
 
-    private var hasMenu: Bool {
-        let claude = !BacklogStart.decodeModels(claudeModels).isEmpty
-        let codex = !BacklogStart.decodeModels(codexModels).isEmpty
-        switch kind {
-        case .claude: return claude
-        case .codex: return codex
-        case .pair: return claude || codex
-        }
-    }
-
     var body: some View {
         let label = (shortcut ? "⌘↩ " : "") + Self.title(kind)
         let button = TUIButton(verbatim: label, primary: primary) {
@@ -897,7 +887,7 @@ struct TUIStartButton: View {
         }
         .background(StartMenuAnchor(panel: menu))
         .onHover { inside in
-            if inside, hasMenu {
+            if inside {
                 menu.pointerEntered { menuContent }
             } else if !inside {
                 menu.pointerLeft()
@@ -1105,12 +1095,26 @@ private struct StartModelMenu: View {
     let start: (StartModels) -> Void
 
     @Environment(\.tuiStyle) private var tui
-    /// Pair start: the lead picked on the left. nil = the default (no
-    /// --model when there is none).
     @State private var lead: String?
+    @State private var claudeProvider: StartProviderSelection = .configuredDefault
+    @State private var codexProvider: StartProviderSelection = .configuredDefault
+    @State private var claudeCatalog: TaskProviderCatalog?
+    @State private var codexCatalog: TaskProviderCatalog?
+    @AppStorage(StartProviderPreferences.claudeKey) private var claudeSaved = StartProviderPreferences().encoded
+    @AppStorage(StartProviderPreferences.codexKey) private var codexSaved = StartProviderPreferences().encoded
+
+    private func providerID(_ agent: StartAgent) -> String? {
+        let catalog = agent == .claude ? claudeCatalog : codexCatalog
+        let preferences = StartProviderPreferences.decode(agent == .claude ? claudeSaved : codexSaved)
+        return (agent == .claude ? claudeProvider : codexProvider).selectedID(defaultID: catalog?.defaultID(preferences))
+    }
 
     private var claudeModels: [StartModelOption] { BacklogStart.models(.claude) }
     private var codexModels: [StartModelOption] { BacklogStart.models(.codex) }
+
+    private func selection(claude: String? = nil, codex: String? = nil) -> StartModels {
+        StartModels(claude: claude, codex: codex, claudeProvider: claudeProvider, codexProvider: codexProvider)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -1124,58 +1128,106 @@ private struct StartModelMenu: View {
         .padding(.vertical, 10)
         .foregroundStyle(TUIStyle.fg)
         .background(Theme.bgPane)
-        .onAppear { lead = BacklogStart.defaultModel(.claude) }
+        .disabled(claudeCatalog == nil || codexCatalog == nil)
+        .task {
+            let catalogs = await Task.detached {
+                (TaskProviderCatalog.load(app: .claude), TaskProviderCatalog.load(app: .codex))
+            }.value
+            claudeCatalog = catalogs.0
+            codexCatalog = catalogs.1
+            claudeProvider = catalogs.0.initialSelection(.decode(claudeSaved))
+            codexProvider = catalogs.1.initialSelection(.decode(codexSaved))
+        }
+    }
+
+    private func providerPicker(_ agent: StartAgent) -> some View {
+        let catalog = agent == .claude ? claudeCatalog : codexCatalog
+        let preferences = StartProviderPreferences.decode(agent == .claude ? claudeSaved : codexSaved)
+        let selection = agent == .claude ? $claudeProvider : $codexProvider
+        return VStack(alignment: .leading, spacing: 4) {
+            Picker("Provider", selection: Binding(get: { providerID(agent) }, set: { id in
+                selection.wrappedValue = id.map { .provider($0) } ?? .current
+            })) {
+                Text("Use current configuration").tag(String?.none)
+                ForEach(catalog?.menuProviders(preferences) ?? []) { provider in
+                    Text(verbatim: catalog?.label(provider) ?? provider.name).tag(Optional(provider.id))
+                }
+            }
+            .pickerStyle(.menu)
+            .fixedSize()
+            if let warning = catalog?.warning(preferences) {
+                Text(warning).foregroundStyle(.orange)
+                    .frame(maxWidth: 300, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
     }
 
     @ViewBuilder
     private func single(_ agent: StartAgent) -> some View {
         (Text(verbatim: TUIStartButton.title(kind) + " · ") + Text("pick a model"))
             .foregroundStyle(TUIStyle.dim)
+        providerPicker(agent)
         let fallback = BacklogStart.defaultModel(agent)
         let options = BacklogStart.models(agent)
         let width = Self.idWidth(options)
         VStack(alignment: .leading, spacing: 2) {
+            if providerID(agent) != nil {
+                Button("Start with provider model") { start(selection()) }
+                    .buttonStyle(.plain).foregroundStyle(TUIStyle.link)
+            } else if options.isEmpty {
+                StartModelRow(option: nil, idWidth: width, isDefault: true, marker: nil) { start(selection()) }
+            }
             ForEach(options, id: \.self) { option in
                 StartModelRow(option: option, idWidth: width, isDefault: option.model == fallback, marker: nil) {
-                    start(agent == .claude ? StartModels(claude: option.model) : StartModels(codex: option.model))
+                    start(agent == .claude ? selection(claude: option.model) : selection(codex: option.model))
                 }
             }
         }
     }
 
-    /// Left: the lead (Claude), a choice. Right: the worker (Codex), a
-    /// click starts. An empty list shows one row for the agent's own setting.
     private var pair: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .top, spacing: 18) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Lead · Claude").foregroundStyle(TUIStyle.dim)
+                    providerPicker(.claude)
                     let fallback = BacklogStart.defaultModel(.claude)
                     let width = Self.idWidth(claudeModels)
-                    // No default model: a plain start passes no --model.
-                    if fallback == nil || claudeModels.isEmpty {
+                    if providerID(.claude) != nil {
+                        Button { lead = nil } label: {
+                            HStack {
+                                Text(lead == nil ? "●" : "○")
+                                Text("Use provider model")
+                            }
+                        }.buttonStyle(.plain)
+                    } else if fallback == nil || claudeModels.isEmpty {
                         StartModelRow(option: nil, idWidth: width, isDefault: true, marker: lead == nil) { lead = nil }
                     }
                     ForEach(claudeModels, id: \.self) { option in
                         StartModelRow(option: option, idWidth: width, isDefault: option.model == fallback,
-                                      marker: lead == option.model) {
+                                      marker: lead == option.model || (lead == nil && providerID(.claude) == nil && option.model == fallback)) {
                             lead = option.model
                         }
                     }
                 }
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Worker · Codex").foregroundStyle(TUIStyle.dim)
+                    providerPicker(.codex)
                     let fallback = BacklogStart.defaultModel(.codex)
                     let width = Self.idWidth(codexModels)
-                    if codexModels.isEmpty {
+                    if providerID(.codex) != nil {
+                        Button("Start with provider model") { start(selection(claude: lead)) }
+                            .buttonStyle(.plain).foregroundStyle(TUIStyle.link)
+                    } else if codexModels.isEmpty {
                         StartModelRow(option: nil, idWidth: width, isDefault: true, marker: nil, startsWork: true) {
-                            start(StartModels(claude: lead))
+                            start(selection(claude: lead))
                         }
                     }
                     ForEach(codexModels, id: \.self) { option in
                         StartModelRow(option: option, idWidth: width, isDefault: option.model == fallback,
                                       marker: nil, startsWork: true) {
-                            start(StartModels(claude: lead, codex: option.model))
+                            start(selection(claude: lead, codex: option.model))
                         }
                     }
                 }
@@ -1185,8 +1237,6 @@ private struct StartModelMenu: View {
         }
     }
 
-    /// Model IDs are padded to the longest so the notes line up (the
-    /// font is monospaced).
     static func idWidth(_ options: [StartModelOption]) -> Int {
         max(options.map(\.model.count).max() ?? 0, String(localized: "Not set").count)
     }

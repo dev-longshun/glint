@@ -19,7 +19,10 @@ settings:
     SWIFT_TREAT_WARNINGS_AS_ERRORS: NO
 
 # Fork uses in-app GitHub Release DMG updater (UpdaterController) instead of Sparkle.
-packages: {}
+packages:
+  TOMLDecoder:
+    url: https://github.com/dduan/TOMLDecoder
+    exactVersion: 0.4.5
 
 targets:
   Glint:
@@ -98,6 +101,7 @@ targets:
         outputFiles:
           - "$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Helpers/glint"
     dependencies:
+      - package: TOMLDecoder
       - target: GlintCLI
         embed: false
         link: false
@@ -108,6 +112,8 @@ targets:
     type: tool
     productName: glint
     platform: macOS
+    dependencies:
+      - package: TOMLDecoder
     sources:
       - path: CLI
       - path: Shared

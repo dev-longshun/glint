@@ -22,6 +22,7 @@ Usage / 用法:
   glint [--debug | --socket PATH] todo done N
   glint todo help
   glint pair run N (--file FILE | --text TEXT) [--new]
+  glint provider dry-run (claude|codex) [PROVIDER_ID] --command COMMAND -- [ARGS...]
   glint install [--directory DIR]
   glint uninstall [--directory DIR]
   glint --help
@@ -497,6 +498,13 @@ private enum PairRunCommand {
         }
         // Picked when the pair was started (hover menu on 双终端开工).
         let model = (object["model"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        let provider: TaskProviderBinding?
+        if let value = object["provider"] {
+            guard let data = try? JSONSerialization.data(withJSONObject: value),
+                  let binding = try? JSONDecoder().decode(TaskProviderBinding.self, from: data),
+                  binding.app == .codex else { throw TaskProviderError.invalidBinding }
+            provider = binding
+        } else { provider = nil }
 
         // One run at a time per to-do.
         let lockPath = runs.appendingPathComponent("\(number).lock").path
@@ -539,12 +547,14 @@ private enum PairRunCommand {
 
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-        process.arguments = codexArgs
         process.currentDirectoryURL = URL(fileURLWithPath: project, isDirectory: true)
         // Codex's hooks would report as the pane the reviewer runs in.
-        var env = ProcessInfo.processInfo.environment
-        for key in ["GLINT_PANE_ID", "GLINT_AGENT_SOCK", "GLINT_PANE_FILE"] { env[key] = nil }
-        process.environment = env
+        let env = TaskProviderLaunch.pairEnvironment(ProcessInfo.processInfo.environment)
+        let plan = try TaskProviderLaunch.prepare(binding: provider, executable: "codex",
+                                                   arguments: Array(codexArgs.dropFirst()), inherited: env,
+                                                   helper: ProviderCommand.executablePath)
+        process.arguments = [plan.executable] + plan.arguments
+        process.environment = plan.environment
         let input = Pipe()
         process.standardInput = input
         let output = Pipe()
@@ -602,6 +612,10 @@ private func run() throws {
     }
     if args == ["todo", "help"] {
         print(todoGuide)
+        return
+    }
+    if args.first == "provider" {
+        try ProviderCommand.run(Array(args.dropFirst()))
         return
     }
     if args.first == "pair" {
