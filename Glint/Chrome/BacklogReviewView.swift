@@ -197,12 +197,11 @@ struct BacklogReviewView: View {
             if request.mode == .review {
                 // ↩ approves only while the cursor isn't in the prompt, where
                 // it has to stay a newline.
-                TUIButton(verbatim: "↩ " + String(localized: "Approve")) { approve(item, start: false) }
+                TUIButton(verbatim: "↩ " + String(localized: "Approve")) { approve(item, start: nil) }
                     .keyboardShortcut(editorFocused ? nil : .defaultAction)
-                TUIButton(verbatim: "⌘↩ " + String(localized: "Approve and Start"), primary: true) {
-                    approve(item, start: true)
+                StartKindButtons(lead: "Approve, then", primary: StartKind.primary(for: item)) { kind in
+                    approve(item, start: kind)
                 }
-                .keyboardShortcut(.return, modifiers: .command)
             } else {
                 TUIButton(verbatim: "⌘↩ " + String(localized: "Save"), primary: true) { save(item) }
                     .keyboardShortcut(.return, modifiers: .command)
@@ -218,12 +217,13 @@ struct BacklogReviewView: View {
         return text.isEmpty ? (item?.prompt ?? "") : text
     }
 
-    private func approve(_ item: BacklogItem, start: Bool) {
+    /// `start` nil = approve only; otherwise approve and start that way.
+    private func approve(_ item: BacklogItem, start kind: StartKind?) {
         guard backlog.approve(item, prompt: draft) else { failed = true; return }
         BacklogReviewState.shared.discard()
-        if start, let fresh = backlog.item(id: item.id) {
+        if let kind, let fresh = backlog.item(id: item.id) {
             // Let the card leave before a capacity alert can appear.
-            DispatchQueue.main.async { BacklogActions.requestStart(fresh, store: store, kind: StartKind.primary(for: fresh)) }
+            DispatchQueue.main.async { BacklogActions.requestStart(fresh, store: store, kind: kind) }
         }
     }
 
@@ -302,12 +302,17 @@ struct BacklogNewView: View {
 
     private func form(_ tui: TUIStyle) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            label("Title")
+            HStack(spacing: 8) {
+                label("Title")
+                Text("↩ in the title adds it. Your words go in as they are.")
+                    .foregroundStyle(TUIStyle.dimmer)
+                    .lineLimit(1)
+            }
             TextField("", text: $title)
                 .textFieldStyle(.plain)
                 .font(tui.font)
                 .focused($titleFocused)
-                .onSubmit { add(start: false) }
+                .onSubmit { add(start: nil) }
                 .padding(.horizontal, 6)
                 .padding(.vertical, 5)
                 .overlay(Rectangle().strokeBorder(TUIStyle.link.opacity(0.8), lineWidth: 1))
@@ -376,16 +381,13 @@ struct BacklogNewView: View {
 
     private var footer: some View {
         HStack(spacing: 10) {
-            Text("↩ in the title adds it. Your words go in as they are.")
-                .foregroundStyle(TUIStyle.dimmer)
-                .lineLimit(2)
             Spacer()
             TUIButton(verbatim: "Esc " + String(localized: "Cancel")) { BacklogReviewState.shared.discard() }
                 .keyboardShortcut(.cancelAction)
-            TUIButton("Add") { add(start: false) }
+            TUIButton("Add") { add(start: nil) }
                 .opacity(canAdd ? 1 : 0.4)
-            TUIButton(verbatim: "⌘↩ " + String(localized: "Add and Start"), primary: true) { add(start: true) }
-                .keyboardShortcut(.return, modifiers: .command)
+            // A new to-do is never a pair one yet, so CC 开工 leads.
+            StartKindButtons(lead: "Add, then", primary: .claude) { add(start: $0) }
                 .opacity(canAdd ? 1 : 0.4)
         }
         .padding(.horizontal, 18)
@@ -431,18 +433,49 @@ struct BacklogNewView: View {
 
     // MARK: Saving
 
-    private func add(start: Bool) {
+    /// `start` nil = add only; otherwise add and start that way.
+    private func add(start kind: StartKind?) {
         guard canAdd, let project else { return }
         switch backlog.add(title: title, project: project, text: text) {
         case let .success(item):
             BacklogReviewState.shared.discard()
-            if start {
-                DispatchQueue.main.async { BacklogActions.requestStart(item, store: store, kind: StartKind.primary(for: item)) }
+            if let kind {
+                DispatchQueue.main.async { BacklogActions.requestStart(item, store: store, kind: kind) }
             } else {
                 backlog.flash(item.number.map { String(localized: "Added #\($0).") } ?? String(localized: "Added."))
             }
         case .failure:
             failed = true
+        }
+    }
+}
+
+/// Fork: `通过并 [CX 开工] [CC 开工] [双终端开工]` at the foot of the review
+/// and new-to-do cards. Same three buttons, order and highlighted one as a
+/// 待办 card; ⌘↩ goes with the highlighted one.
+private struct StartKindButtons: View {
+    let lead: LocalizedStringKey
+    let primary: StartKind
+    let start: (StartKind) -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Text(lead).foregroundStyle(TUIStyle.dim)
+            button(.codex, "CX Start")
+            button(.claude, "CC Start")
+            button(.pair, "Pair Start")
+        }
+        .fixedSize()
+    }
+
+    @ViewBuilder
+    private func button(_ kind: StartKind, _ title: String.LocalizationValue) -> some View {
+        let label = String(localized: title)
+        if kind == primary {
+            TUIButton(verbatim: "⌘↩ " + label, primary: true) { start(kind) }
+                .keyboardShortcut(.return, modifiers: .command)
+        } else {
+            TUIButton(verbatim: label) { start(kind) }
         }
     }
 }
