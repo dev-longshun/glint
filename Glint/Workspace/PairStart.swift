@@ -43,9 +43,8 @@ enum PairStart {
 
     /// Next to the plain start's prompt file, so both live in prompts/.
     static func reviewerPromptFile(for item: BacklogItem, in backlogDirectory: URL) -> URL {
-        let stem = item.url.deletingPathExtension().lastPathComponent
-        return backlogDirectory.appendingPathComponent("prompts", isDirectory: true)
-            .appendingPathComponent("\(stem)-reviewer.md")
+        backlogDirectory.appendingPathComponent("prompts", isDirectory: true)
+            .appendingPathComponent(BacklogStart.promptFileName(for: item.url, suffix: "-reviewer"))
     }
 
     // MARK: The reviewer's prompt

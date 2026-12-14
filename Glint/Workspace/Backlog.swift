@@ -1087,7 +1087,7 @@ final class BacklogStore: ObservableObject {
     /// instead of the whole prompt.
     func promptFile(for item: BacklogItem) -> URL {
         directory.appendingPathComponent("prompts", isDirectory: true)
-            .appendingPathComponent(item.url.lastPathComponent)
+            .appendingPathComponent(BacklogStart.promptFileName(for: item.url))
     }
 
     /// Map → panel: on today's list. Keeps everything else as it is.
@@ -1197,6 +1197,29 @@ enum BacklogStart {
         guard agent == .codex, !command.isEmpty else { return command }
         let tokens = command.split(whereSeparator: \.isWhitespace).map(String.init)
         return tokens.contains(noDaemonFlag) ? command : command + " " + noDaemonFlag
+    }
+
+    /// `179-glint-开工发提示词慢.md` → `179-glint-1a2b3c4d.md`. The start
+    /// command reaches the shell through ghostty's `initial_input`, which
+    /// mangles every non-ASCII byte (it escapes them as `\xNN`, then reads
+    /// each escape back as the code point U+00NN). A Chinese file name made
+    /// `cat` miss the file, the agent came up with an empty prompt and only
+    /// got it 20 s later from `WorkspaceStore.watchStartPrompt`. So the
+    /// name stays ASCII; the hash of the original stem keeps names apart.
+    static func promptFileName(for url: URL, suffix: String = "") -> String {
+        let stem = url.deletingPathExtension().lastPathComponent
+        let ext = url.pathExtension.isEmpty ? "md" : url.pathExtension
+        let allowed = Set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.")
+        var ascii = String(stem.map { allowed.contains($0) ? $0 : "-" })
+        while ascii.contains("--") { ascii = ascii.replacingOccurrences(of: "--", with: "-") }
+        ascii = ascii.trimmingCharacters(in: CharacterSet(charactersIn: "-."))
+        if ascii != stem {
+            var hash: UInt32 = 2_166_136_261   // FNV-1a: stable across launches
+            for byte in stem.utf8 { hash = (hash ^ UInt32(byte)) &* 16_777_619 }
+            let tag = String(format: "%08x", hash)
+            ascii = ascii.isEmpty ? tag : ascii + "-" + tag
+        }
+        return ascii + suffix + "." + ext
     }
 
     /// `~/'.glint/backlog/prompts/165 x.md'`: short on screen, safe in zsh.

@@ -252,6 +252,32 @@ final class BacklogTests: XCTestCase {
                        #"claude "$(cat '/tmp/a b.md')""#)
     }
 
+    /// ghostty's initial_input garbles non-ASCII, so a Chinese prompt file
+    /// name left the agent with an empty prompt until the 20 s retype.
+    func testStartPromptFileNamesStayASCII() throws {
+        let dir = try directory()
+        let backlog = BacklogStore(directory: dir)
+        func name(_ file: String, suffix: String = "") -> String {
+            BacklogStart.promptFileName(for: dir.appendingPathComponent(file), suffix: suffix)
+        }
+        XCTAssertEqual(name("020-planned.md"), "020-planned.md", "ASCII names are kept as they were")
+        let chinese = name("179-glint-开工发提示词慢.md")
+        XCTAssertTrue(chinese.hasPrefix("179-glint-"))
+        XCTAssertTrue(chinese.hasSuffix(".md"))
+        XCTAssertFalse(chinese.utf8.contains { $0 >= 0x80 })
+        XCTAssertEqual(chinese, name("179-glint-开工发提示词慢.md"), "the same file every time")
+        XCTAssertNotEqual(chinese, name("179-glint-开工发提示词快.md"))
+        XCTAssertFalse(name("审核.md").isEmpty)
+        XCTAssertTrue(name("179-glint-开工发提示词慢.md", suffix: "-reviewer").hasSuffix("-reviewer.md"))
+
+        let item = BacklogItem(url: dir.appendingPathComponent("179-glint-开工发提示词慢.md"),
+                               number: 179, title: "开工发提示词慢", status: .todo)
+        let line = BacklogStart.commandLine("cc", promptFile: backlog.promptFile(for: item))
+        XCTAssertFalse(line.utf8.contains { $0 >= 0x80 }, line)
+        let reviewer = PairStart.reviewerPromptFile(for: item, in: dir)
+        XCTAssertFalse(reviewer.lastPathComponent.utf8.contains { $0 >= 0x80 })
+    }
+
     func testApproveSavesPromptAndLeavingInProgressClearsWorkspace() throws {
         let dir = try directory()
         let url = dir.appendingPathComponent("007-a.md")
