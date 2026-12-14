@@ -207,6 +207,7 @@ Glint 是**为 AI 代理打造的 macOS 终端**，底层基于 [Ghostty](https:
    - `ghostty/src/config/string.zig`：`parse` 把 `\xNN` 还原为原始字节，修复 `initial_input` 中文乱码。
    - `scripts/publish-ghosttykit.sh` 默认把新包发到 `dev-longshun/glint`，仓库名写入 `scripts/ghosttykit-checksums.txt` 第 4 列。没有第 4 列时，`scripts/setup-ghosttykit.sh` 默认从 `chenbstack/glint` 下载。两个脚本都优先用 `GHOSTTYKIT_RELEASE_REPO`。
    - 上游若改 `.gitmodules`，保留我们的 URL。上游若改子模块指针，先把 `chenbstack/ghostty` 的新提交合进我们 fork 的 `glint-dev`，保留 `string.zig` 修复，再用 `scripts/build-ghosttykit.sh` 和 `scripts/publish-ghosttykit.sh` 自行构建发包。
+   - 更换子模块指针时同步更新 `GhosttyResources/.ghostty-sha`，CI 的 `scripts/verify-ghostty-resources.sh` 会核对两者。子模块的 `terminfo` 或 `shell-integration` 有变化时还要重新拷贝资源；只改引擎代码时只更新标记。
 
 ### 同步操作红线
 
