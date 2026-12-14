@@ -19,7 +19,7 @@ final class PairStartTests: XCTestCase {
         let file = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent(".glint/backlog/prompts/168-glint-x-reviewer.md")
         let line = PairStart.reviewerCommandLine(PairStart.reviewerCommand(""), promptFile: file)
-        XCTAssertEqual(line, #"claude "$(cat ~/'.glint/backlog/prompts/168-glint-x-reviewer.md')" --disallowedTools Edit Write NotebookEdit"#)
+        XCTAssertEqual(line, #"claude "$(cat ~/'.glint/backlog/prompts/168-glint-x-reviewer.md')" --disallowedTools Edit Write NotebookEdit Agent Task Grep Glob"#)
         XCTAssertEqual(PairStart.reviewerCommand("cc"), "cc")
         XCTAssertEqual(PairStart.logCommandLine(URL(fileURLWithPath: "/tmp/runs/168.log")),
                        "clear; tail -n +1 -F '/tmp/runs/168.log'")
@@ -48,7 +48,8 @@ final class PairStartTests: XCTestCase {
                        "glint todo criteria 165", "glint pair run 165 --file -", "run_in_background",
                        "/tmp/runs/165.log", "git commit", "不推送",
                        "glint todo report 165", "glint todo prompt", "glint todo done 165", "三轮",
-                       "只调查、不改代码", "git diff --stat", "tail -n 30"] {
+                       "只调查、不改代码", "git diff --stat", "tail -n 30",
+                       "不开子代理", "工作区还开着", "标完成之后也一样", "不新建待办"] {
             XCTAssertTrue(prompt.contains(needle), needle)
         }
         XCTAssertFalse(prompt.contains("glint pane send"), "Codex isn't driven by typing into a pane any more")
@@ -115,6 +116,7 @@ final class PairStartTests: XCTestCase {
         XCTAssertNil(plain?["model"])
     }
 
+    @MainActor
     func testPairIsReadFromTheBacklog() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("pair-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -139,6 +141,18 @@ final class PairStartTests: XCTestCase {
         try write("002-b.md", status: "进行中", workspace: plain, pair: false)
         try write("003-c.md", status: "待办", workspace: waiting, pair: true)
         XCTAssertEqual(PairRegistry.scan(dir), [running])
+
+        // Finished but its workspace may still be open: the user can add a
+        // request there, so the reviewer must stay awake for Codex.
+        let finished = UUID(), dropped = UUID()
+        try FileManager.default.createDirectory(at: dir.appendingPathComponent("done"), withIntermediateDirectories: true)
+        try write("done/004-d.md", status: "完成", workspace: finished, pair: true)
+        try write("done/005-e.md", status: "放弃", workspace: dropped, pair: true)
+        try write("done/006-f.md", status: "完成", workspace: UUID(), pair: false)
+        XCTAssertEqual(PairRegistry.scan(dir), [running, finished])
+        let registry = PairRegistry(directory: dir)
+        XCTAssertTrue(registry.isActive(finished))
+        XCTAssertFalse(registry.isActive(dropped))
     }
 
     func testStartingAsPairMarksTheFile() throws {

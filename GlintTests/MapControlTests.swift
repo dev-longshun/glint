@@ -319,6 +319,33 @@ final class MapControlTests: XCTestCase {
         XCTAssertThrowsError(try control.handle(command: "todo-done", request: ["number": 42]))
     }
 
+    func testFinishedPairTakesFollowUpsWhileItsWorkspaceIsOpen() throws {
+        let workspace = UUID()
+        _ = try writeTodo(45, status: "进行中", extra: "mode: pair\nworkspace: \(workspace.uuidString)")
+        _ = try control.handle(command: "todo-report", request: ["number": 45, "text": "第一轮小结"])
+        _ = try control.handle(command: "todo-done", request: ["number": 45])
+
+        // Workspace closed: closed like any other to-do.
+        XCTAssertThrowsError(try control.handle(command: "todo-report", request: ["number": 45, "text": "x"]))
+        XCTAssertThrowsError(try control.handle(command: "todo-done", request: ["number": 45]))
+
+        let open: Set<UUID> = [workspace]
+        let reply = try control.handle(command: "todo-report", request: ["number": 45, "text": "追加的调研结论"],
+                                       openWorkspaces: open)
+        XCTAssertTrue(reply.contains("glint pair run 45"), reply)
+        let item = try item(45)
+        XCTAssertEqual(item.status, .done, "a follow-up doesn't reopen it")
+        XCTAssertTrue(item.summary.hasPrefix("第一轮小结"), item.summary)
+        XCTAssertTrue(item.summary.hasSuffix("追加的调研结论"), item.summary)
+        XCTAssertTrue(item.summary.contains("**追加 · "), item.summary)
+        XCTAssertEqual(item.url.deletingLastPathComponent().lastPathComponent, "done")
+        XCTAssertNoThrow(try control.handle(command: "todo-done", request: ["number": 45], openWorkspaces: open),
+                         "marking it done again is a no-op, not an error")
+        // Only the open workspace counts, and only for pair to-dos.
+        XCTAssertThrowsError(try control.report(45, "x", openWorkspaces: [UUID()]))
+        XCTAssertThrowsError(try control.report(31, "x", openWorkspaces: [workspace]))
+    }
+
     func testCriteriaSitAboveTheHandoffPrompt() throws {
         let url = try writeTodo(44, status: "进行中", extra: "mode: pair")
         _ = try control.handle(command: "todo-report", request: ["number": 44, "text": "小结"])

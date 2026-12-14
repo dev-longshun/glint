@@ -27,8 +27,11 @@ struct MapControl {
 
     // MARK: Requests
 
-    /// One control request → the text the CLI prints.
-    func handle(command: String, request: [String: Any]) throws -> String {
+    /// One control request → the text the CLI prints. `openWorkspaces`: the
+    /// workspaces Glint has open right now. A pair to-do already 完成 whose
+    /// workspace is among them is still being worked on (the user added a
+    /// request in the reviewer's pane), so `todo report` / `todo done` take it.
+    func handle(command: String, request: [String: Any], openWorkspaces: Set<UUID> = []) throws -> String {
         func string(_ key: String) -> String? {
             (request[key] as? String).flatMap { $0.isEmpty ? nil : $0 }
         }
@@ -63,11 +66,11 @@ struct MapControl {
         case "todo-prompt":
             return try setPrompt(required("number"), string("text") ?? "")
         case "todo-report":
-            return try report(required("number"), string("text") ?? "")
+            return try report(required("number"), string("text") ?? "", openWorkspaces: openWorkspaces)
         case "todo-criteria":
             return try setCriteria(required("number"), string("text") ?? "")
         case "todo-done":
-            return try closeAsReviewer(required("number"))
+            return try closeAsReviewer(required("number"), openWorkspaces: openWorkspaces)
         default:
             throw Failure("Unknown command / 未知命令: \(command)")
         }
@@ -437,15 +440,32 @@ struct MapControl {
         return "已更新 #\(number) 的交接提示词（\(item.status.rawValue)）：\(item.url.path)"
     }
 
+    /// A pair to-do the reviewer (or the user) closed while its workspace is
+    /// still open: the pair goes on, follow-ups land on the same number.
+    private static func isFinishedPairStillOpen(_ item: BacklogItem, _ openWorkspaces: Set<UUID>) -> Bool {
+        item.isPair && item.status == .done && item.workspace.map(openWorkspaces.contains) == true
+    }
+
     /// The agent's "this stage is finished": keeps the status (only the
-    /// user closes a to-do) and records what was built.
-    func report(_ number: Int, _ summary: String) throws -> String {
+    /// user closes a to-do) and records what was built. On a finished pair
+    /// to-do whose workspace is still open, adds the follow-up's summary
+    /// under the old one instead.
+    func report(_ number: Int, _ summary: String, openWorkspaces: Set<UUID> = []) throws -> String {
         let summary = summary.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !summary.isEmpty else {
             throw Failure("The summary is empty; pass it with --file or stdin / 阶段小结是空的，用 --file 或标准输入给出")
         }
-        let item = try item(number, openOnly: true)
         let stamp = BacklogStore.minuteString(now())
+        if let finished = try? item(number), Self.isFinishedPairStillOpen(finished, openWorkspaces) {
+            let old = finished.summary.trimmingCharacters(in: .whitespacesAndNewlines)
+            let added = "**追加 · \(stamp)**\n\n" + summary
+            try rewrite(finished.url) { text in
+                let text = try BacklogDocument.replaceSummary(text, with: old.isEmpty ? added : old + "\n\n" + added)
+                return try BacklogDocument.setField(text, "reported", stamp)
+            }
+            return "#\(number) 已完成，追加的小结已写在原小结后面（状态不变）。工作区还开着，用户再追加要求也照这样：glint pair run \(number) 交给 Codex，验收后 glint todo report \(number)。"
+        }
+        let item = try item(number, openOnly: true)
         try rewrite(item.url) { text in
             let text = try BacklogDocument.replaceSummary(text, with: summary)
             return try BacklogDocument.setField(text, "reported", stamp)
@@ -471,7 +491,10 @@ struct MapControl {
     /// `glint todo done`: only the reviewer of a pair start may close a
     /// to-do, and only a `mode: pair` one in progress that already has its
     /// 阶段小结. Everything else is still the user's to close.
-    func closeAsReviewer(_ number: Int) throws -> String {
+    func closeAsReviewer(_ number: Int, openWorkspaces: Set<UUID> = []) throws -> String {
+        if let finished = try? item(number), Self.isFinishedPairStillOpen(finished, openWorkspaces) {
+            return "#\(number) 已经是完成，不用再标。追加的要求验收后用 glint todo report \(number) 补小结就行。"
+        }
         let item = try item(number, openOnly: true)
         guard item.isPair else {
             throw Failure("#\(number) is not a pair to-do / #\(number) 不是确定性任务（没有 mode: pair），"

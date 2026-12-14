@@ -103,6 +103,8 @@ Glint 项目地图 · 干活的 Agent 怎么配合
                                            再次运行接着同一个 Codex 会话，用来返工。用 Bash 后台跑，跑完会通知
     glint todo done N                      验收通过、提交之后标完成，文件头记一行 closed_by: claude
   todo done 只对 mode: pair、进行中、已经写过阶段小结（todo report）的那一条有效，其余一律拒绝。
+  标完成后工作区还开着，任务就没结束：用户在负责人终端里追加的要求照样 glint pair run N 交给同一个
+  Codex 会话，验收后 glint todo report N 补小结（追加在原小结后面，状态不变）。不新建待办。
   它只给双终端的负责人用：Codex、普通开工的 Agent 都不能用它。
   验收通过就提交（只提交这条任务改的文件，不推送）；来回三轮还不合格，或碰到要用户拿主意的事：
   不提交、不标完成，只 report 写清卡在哪，交给用户。

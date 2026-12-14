@@ -265,6 +265,7 @@ final class ControlBridge {
         var response = Self.errorResponse("unknown-cmd")
         var readGrid: (pane: String, data: Data, scrollback: Bool, maxLines: Int)?
         var mapRequest = false
+        var openWorkspaces: Set<UUID> = []
         DispatchQueue.main.sync {
             guard let store = WorkspaceStore.current else {
                 response = Self.errorResponse("bad-request")
@@ -338,6 +339,7 @@ final class ControlBridge {
                 // Fork: project map and to-do files. Plain file work, so it
                 // runs below, off the main queue.
                 mapRequest = true
+                openWorkspaces = Set(store.workspaces.map(\.id))
 
             default:
                 response = Self.errorResponse("unknown-cmd")
@@ -345,7 +347,8 @@ final class ControlBridge {
         }
         if mapRequest {
             do {
-                return Self.okResponse(["text": try mapControl.handle(command: cmd, request: obj)])
+                return Self.okResponse(["text": try mapControl.handle(command: cmd, request: obj,
+                                                                    openWorkspaces: openWorkspaces)])
             } catch let failure as MapControl.Failure {
                 return Self.serialize(["ok": false, "error": "map-rejected", "message": failure.message])
             } catch {

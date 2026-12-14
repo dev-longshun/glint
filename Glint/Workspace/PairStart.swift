@@ -19,7 +19,11 @@ enum PairStart {
 
     /// The reviewer only reads, runs and reports. It can still write files
     /// through the shell; this keeps it from editing code by reflex.
-    static let disallowedTools = ["Edit", "Write", "NotebookEdit"]
+    /// No subagents either (`Agent`, `Task` in older Claude Code): a follow-up
+    /// question would otherwise get researched on Claude's quota instead of
+    /// going to Codex. No `Grep` / `Glob`: combing through code is Codex's job.
+    /// `Read` stays: screenshots and the odd file the reviewer has to see.
+    static let disallowedTools = ["Edit", "Write", "NotebookEdit", "Agent", "Task", "Grep", "Glob"]
 
     /// The CC start command, or `claude` when it's empty (empty means "copy
     /// the prompt" for a plain start, which a pair start can't do).
@@ -28,7 +32,7 @@ enum PairStart {
         return command.isEmpty ? defaultReviewerCommand : command
     }
 
-    /// `claude "$(cat …)" --disallowedTools Edit Write NotebookEdit`. The
+    /// `claude "$(cat …)" --disallowedTools Edit Write …`. The
     /// prompt goes before the flag: `--disallowedTools` takes any number of
     /// values and would swallow a prompt written after it.
     static func reviewerCommandLine(_ command: String, promptFile: URL) -> String {
@@ -54,7 +58,7 @@ enum PairStart {
         let feature = item.node.map { MapDocument.nodePath($0).feature }
         var head = [
             "你是待办 #\(number)「\(item.title)」的负责人。这是双终端开工：用户不在旁边盯，由你指挥 Codex 把它做完、代替用户验收，合格就提交。",
-            "你自己不写代码（Edit / Write 已禁用），只做四件事：定标准、派活给 Codex、验收、提交。",
+            "你自己不写代码、不开子代理（Edit / Write / Agent / Grep 已禁用），只做四件事：定标准、派活给 Codex、验收、提交。",
             "",
         ]
         if let project = item.project { head.append("项目目录：\(project)") }
@@ -82,14 +86,16 @@ enum PairStart {
            b. glint todo report \(number) --file - 写阶段小结：做成了什么、代码在哪、提交的短哈希、没做完或有意留到后面的、怎么验证的，十行以内，写事实。
            c. \(nextStage)用 glint todo prompt 编号 --file - 按实际情况重写它的交接提示词（真实的代码结构、踩过的坑、做成了什么）。
            d. glint todo done \(number) 标完成。下一阶段只会变成「可开工」，不要替用户开工。
-           e. 在这里用两三句话说做成了什么、提交了什么，然后停下。
+           e. 在这里用两三句话说做成了什么、提交了什么，然后停下，等用户在这里追加要求。
         7. 交给用户：来回三轮还不合格，或者碰到要用户拿主意的事（方案取舍、范围变化、删数据、花钱、要推送或部署），不要提交、不要标完成：用 glint todo report \(number) 写清做到哪、卡在哪、要用户定什么（待办会显示「待验收」），在这里说明后停下。
+
+        用户在这里追加要求（追问、调研、改动，标完成之后也一样）：只要这个工作区还开着，任务就没结束。照上面的流程交给 Codex：glint pair run \(number) --file - 接着同一个会话，你只定标准、验收；有改动就按 6a 提交，然后 glint todo report \(number) 补一段小结（已标完成的这条也能用，会追加在原小结后面，状态不变）。不新建待办，不让用户重新开工。
 
         规矩：
         - 不推送、不部署、不改 git 历史（不 reset、不 rebase、不 force）。
         - glint todo done 只给双终端的负责人用，只能关这一条。
         - 命令报外部控制（External control）没开时，告诉用户去 Glint 设置 → 终端 → 外部控制里打开，不要绕过去直接改文件。
-        - 省 Claude 额度：读进来的每段输出之后每一步都要重读。别把整份日志、整个文件、完整构建输出读进来，看 Codex 的过程用 tail -n 50。
+        - 省 Claude 额度：读进来的每段输出之后每一步都要重读。别把整份日志、整个文件、完整构建输出读进来，看 Codex 的过程用 tail -n 50。翻代码找东西、调研、跑几分钟以上的脚本，都写成任务交给 Codex。
         - 更多规矩：glint todo help。
         """
         return (head + [""] + [body]).joined(separator: "\n")
@@ -144,40 +150,70 @@ struct PairRun {
 }
 
 /// Which workspaces are running a pair start right now, read from the
-/// backlog: a `mode: pair` to-do that is 进行中 and names the workspace.
-/// Nothing is stored; a to-do closed or sent back ends the pair. Cached
-/// for a few seconds: the hibernation patrol asks for every idle pane.
+/// backlog: a `mode: pair` to-do that is 进行中 and names the workspace, or
+/// one already 完成 (done/) whose workspace is still open — the user may add
+/// a request there and the reviewer must hear Codex finish it. Nothing is
+/// stored; a to-do sent back or dropped, or its workspace closed, ends the
+/// pair. Cached for a few seconds (done/ until its listing changes): the
+/// hibernation patrol asks for every idle pane.
 @MainActor
 final class PairRegistry {
     static let shared = PairRegistry()
 
     let directory: URL
     private var cache: (at: Date, workspaces: Set<UUID>)?
+    /// done/ only grows or shrinks; a closed file's `mode` / `workspace`
+    /// don't change. Keyed on the folder's modification date.
+    private var doneCache: (modified: Date?, workspaces: Set<UUID>)?
     private let maxAge: TimeInterval = 5
 
     init(directory: URL = BacklogStore.defaultDirectory) {
         self.directory = directory
     }
 
-    func invalidate() { cache = nil }
+    func invalidate() { cache = nil; doneCache = nil }
 
     func activeWorkspaces(now: Date = Date()) -> Set<UUID> {
         if let cache, now.timeIntervalSince(cache.at) < maxAge { return cache.workspaces }
-        let found = Self.scan(directory)
+        let done = Self.doneDirectory(directory)
+        let modified = (try? done.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+        if doneCache == nil || doneCache?.modified != modified {
+            doneCache = (modified, Self.scanDone(done))
+        }
+        let found = Self.scanOpen(directory).union(doneCache?.workspaces ?? [])
         cache = (now, found)
         return found
     }
 
     func isActive(_ workspace: UUID) -> Bool { activeWorkspaces().contains(workspace) }
 
+    /// Every workspace a pair to-do names, open or finished. Workspaces that
+    /// were since closed don't matter: nothing asks about them.
     nonisolated static func scan(_ directory: URL) -> Set<UUID> {
+        scanOpen(directory).union(scanDone(doneDirectory(directory)))
+    }
+
+    nonisolated static func doneDirectory(_ directory: URL) -> URL {
+        directory.appendingPathComponent("done", isDirectory: true)
+    }
+
+    nonisolated static func scanOpen(_ directory: URL) -> Set<UUID> {
+        workspaces(in: directory, status: .doing)
+    }
+
+    nonisolated static func scanDone(_ folder: URL) -> Set<UUID> {
+        workspaces(in: folder, status: .done)
+    }
+
+    private nonisolated static func workspaces(in folder: URL, status: BacklogStatus) -> Set<UUID> {
         let urls = (try? FileManager.default.contentsOfDirectory(
-            at: directory, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
+            at: folder, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
         var out: Set<UUID> = []
         for url in urls where url.pathExtension.lowercased() == "md" {
-            guard let text = try? String(contentsOf: url, encoding: .utf8) else { continue }
+            guard let text = try? String(contentsOf: url, encoding: .utf8),
+                  text.contains("mode:") else { continue }
             let item = BacklogDocument.item(url: url, text: text)
-            if item.problem == nil, item.isPair, item.status == .doing, let ws = item.workspace {
+            if item.problem == nil, item.isPair, item.status == status, let ws = item.workspace {
                 out.insert(ws)
             }
         }
