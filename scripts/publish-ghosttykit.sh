@@ -5,7 +5,8 @@
 # Run this locally after bumping the ghostty submodule. Requires:
 #   * a working GhosttyKit.xcframework in Vendor/ — run
 #     scripts/build-ghosttykit.sh, which handles the toolchain quirks
-#   * `gh` CLI logged in with write access to chenbstack/glint
+#   * `gh` CLI logged in with write access to dev-longshun/glint
+#     (or the repo selected by GHOSTTYKIT_RELEASE_REPO)
 #
 # The release tag follows: xcframework-<short-sha>-v<N>
 # where N starts at 1 and bumps if you have to re-publish for the same SHA.
@@ -17,7 +18,7 @@ GHOSTTY="$ROOT/ghostty"
 VENDOR="$ROOT/Vendor"
 FRAMEWORK="$VENDOR/GhosttyKit.xcframework"
 REGISTRY="$ROOT/scripts/ghosttykit-checksums.txt"
-REPO="${GHOSTTYKIT_RELEASE_REPO:-chenbstack/glint}"
+REPO="${GHOSTTYKIT_RELEASE_REPO:-dev-longshun/glint}"
 
 if [ ! -d "$FRAMEWORK" ]; then
   echo "ERROR: $FRAMEWORK is missing — run scripts/build-ghosttykit.sh first." >&2
@@ -71,7 +72,7 @@ sha256: $SHA256" \
 
 # Append to the registry.
 {
-  printf '%s %s %s\n' "$GHOSTTY_SHA" "$SHA256" "$TAG"
+  printf '%s %s %s %s\n' "$GHOSTTY_SHA" "$SHA256" "$TAG" "$REPO"
 } >> "$REGISTRY"
 
 echo

@@ -14,8 +14,8 @@
 #
 # Resolution flow:
 #   * Read the current ghostty submodule HEAD SHA.
-#   * Look it up in scripts/ghosttykit-checksums.txt → release tag + sha256.
-#   * Download the tar.gz from this repo's GitHub Releases, verify sha256,
+#   * Look it up in scripts/ghosttykit-checksums.txt → sha256, tag, optional repo.
+#   * Download the tar.gz from the selected repo's GitHub Releases, verify sha256,
 #     unpack into Vendor/.
 #   * Cache the build by writing Vendor/.ghosttykit-sha; subsequent runs
 #     short-circuit when the marker already matches the submodule SHA.
@@ -33,7 +33,6 @@ VENDOR="$ROOT/Vendor"
 FRAMEWORK="$VENDOR/GhosttyKit.xcframework"
 MARKER="$VENDOR/.ghosttykit-sha"
 REGISTRY="$ROOT/scripts/ghosttykit-checksums.txt"
-REPO="${GHOSTTYKIT_RELEASE_REPO:-chenbstack/glint}"
 
 if [ ! -d "$GHOSTTY/.git" ] && [ ! -f "$GHOSTTY/.git" ]; then
   cat >&2 <<EOF
@@ -62,7 +61,7 @@ if [ ! -f "$REGISTRY" ]; then
   exit 1
 fi
 
-# Look up the SHA → (sha256, tag). Strip comments and blank lines first.
+# Look up the SHA → (sha256, tag, optional repo).
 ENTRY="$(grep -v '^[[:space:]]*#' "$REGISTRY" | awk -v sha="$GHOSTTY_SHA" '$1 == sha {print; exit}')"
 if [ -z "$ENTRY" ]; then
   cat >&2 <<EOF
@@ -76,8 +75,8 @@ EOF
   exit 1
 fi
 
-EXPECTED_SHA256="$(printf '%s' "$ENTRY" | awk '{print $2}')"
-TAG="$(printf '%s' "$ENTRY" | awk '{print $3}')"
+read -r _ EXPECTED_SHA256 TAG ENTRY_REPO <<< "$ENTRY"
+REPO="${GHOSTTYKIT_RELEASE_REPO:-${ENTRY_REPO:-chenbstack/glint}}"
 # Asset filename mirrors the release tag, e.g. xcframework-332b2ae-v1 → GhosttyKit-332b2ae-v1.tar.gz
 ASSET="GhosttyKit-${TAG#xcframework-}.tar.gz"
 URL="https://github.com/$REPO/releases/download/$TAG/$ASSET"

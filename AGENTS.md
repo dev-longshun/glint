@@ -17,7 +17,7 @@ Glint 是**为 AI 代理打造的 macOS 终端**，底层基于 [Ghostty](https:
 - **终端层（GhosttyKit C API + AppKit 嵌入）**：`GhosttyManager` 管理 ghostty app/config/surface；`Pane` 系负责分屏树与 surface 承载
 - **Agent 层**：hook 安装、状态桥接、用量与 Codex home、外部控制 socket
 - **Git 层**：仓库监视、状态刷新、diff 解析
-- **依赖**：`Vendor/GhosttyKit.xcframework`（由 `scripts/setup-ghosttykit.sh` 按 submodule SHA 下载，不入库）。本 fork 更新走 GitHub Releases API + 本地安装脚本，无 Sparkle / 无 Apple Developer 签名要求
+- **依赖**：`Vendor/GhosttyKit.xcframework` 不入库。`scripts/setup-ghosttykit.sh` 按子模块 SHA 查 `scripts/ghosttykit-checksums.txt`，从对应仓库的 GitHub Releases 下载并校验。新包发到 `dev-longshun/glint`，未标仓库的包从 `chenbstack/glint` 下载。本 fork 更新走 GitHub Releases API + 本地安装脚本，无 Sparkle / 无 Apple Developer 签名要求
 
 改层边界：
 
@@ -26,7 +26,7 @@ Glint 是**为 AI 代理打造的 macOS 终端**，底层基于 [Ghostty](https:
 - 改 Agent 状态 / hook / 控制协议 → `Glint/Agent/`
 - 改 Git 状态 / diff / 审阅 → `Glint/Git/`、`Glint/Review/`
 - 改工作区持久化 → `Glint/Workspace/`
-- 改 Ghostty 引擎本身 → `ghostty/` submodule（fork `chenbstack/ghostty` 的 `glint-dev` 分支），再经 `scripts/publish-ghosttykit.sh` 发预构建包
+- 改 Ghostty 引擎本身 → `ghostty/` submodule（`dev-longshun/ghostty` 的 `glint-dev` 分支），再经 `scripts/publish-ghosttykit.sh` 发预构建包到 `dev-longshun/glint`
 
 ## 项目基础信息
 
@@ -201,6 +201,12 @@ Glint 是**为 AI 代理打造的 macOS 终端**，底层基于 [Ghostty](https:
    - 权限：`glint todo done N`（`MapControl.closeAsReviewer`）只对 `mode: pair`、进行中、已经 `report` 过的待办有效，其余一律拒绝；标完成写 `closed_by: claude` 并移到 `done/`，回顾页显示「Claude 验收」（`RecapEntry.closedBy`）。`glint todo criteria N` 写「## 验收标准」（`BacklogDocument.replaceSection`，和阶段小结一样插在交接提示词前面），地图卡片显示这一节。用户手动标完成的规矩不变；`todo done` 只靠规矩约束只给双终端的负责人用（命令分不出是谁调的）  
    - 已知限制：重启恢复时右边的 Claude 不会带回 `--disallowedTools`（`launchFlagSpecs` 只记权限类参数）；Glint 退出或 Claude 被关掉时，正在跑的 `glint pair run` 和 Codex 跟着结束，重开后 Claude 要重新派这一轮（会话会接上）。测试 `PairStartTests`、`MapControlTests.testTodoDoneOnly…` / `testCriteriaSit…` / `testAddCanMark…`  
    - 上游若改 `BacklogDocument.item` / `setStatus`、ControlBridge 命令表、CLI 参数解析、秘书规则模板、工具栏按钮组、「显示」菜单或给 `ShortcutID` 加默认键：保留以上挂点，默认键不得与 ⌘⇧M 冲突；上游若改 `paneAgentState` 的存取或休眠条件：保留提示词补发和双终端不休眠这两处挂点  
+
+22. **Ghostty 引擎 fork 与 GhosttyKit 发包仓库**
+   - `.gitmodules`：`ghostty/` 指向 `dev-longshun/ghostty` 的 `glint-dev` 分支，从 `chenbstack/ghostty` fork。
+   - `ghostty/src/config/string.zig`：`parse` 把 `\xNN` 还原为原始字节，修复 `initial_input` 中文乱码。
+   - `scripts/publish-ghosttykit.sh` 默认把新包发到 `dev-longshun/glint`，仓库名写入 `scripts/ghosttykit-checksums.txt` 第 4 列。没有第 4 列时，`scripts/setup-ghosttykit.sh` 默认从 `chenbstack/glint` 下载。两个脚本都优先用 `GHOSTTYKIT_RELEASE_REPO`。
+   - 上游若改 `.gitmodules`，保留我们的 URL。上游若改子模块指针，先把 `chenbstack/ghostty` 的新提交合进我们 fork 的 `glint-dev`，保留 `string.zig` 修复，再用 `scripts/build-ghosttykit.sh` 和 `scripts/publish-ghosttykit.sh` 自行构建发包。
 
 ### 同步操作红线
 

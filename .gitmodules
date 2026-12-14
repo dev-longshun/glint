@@ -1,4 +1,4 @@
 [submodule "ghostty"]
 	path = ghostty
-	url = https://github.com/chenbstack/ghostty.git
+	url = https://github.com/dev-longshun/ghostty.git
 	branch = glint-dev

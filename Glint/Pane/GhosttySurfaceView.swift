@@ -528,16 +528,8 @@ final class GhosttySurfaceView: NSView, NSTextInputClient {
         // Same strdup discipline for `initial_input` — ghostty feeds these
         // bytes into the PTY after the shell is ready, so callers don't have
         // to time the injection themselves.
-        // Fork: ghostty mangles non-ASCII here (embedded.zig escapes each
-        // byte ≥ 0x80 as `\xNN`, config/string.zig reads that back as the
-        // code point U+00NN), so `开` arrives as `å¼\u{80}`. Callers keep
-        // their input ASCII (see `BacklogStart.promptFileName`); log the
-        // ones that don't, it explains a command that "can't find" a file.
         var inputBuf: UnsafeMutablePointer<CChar>? = nil
         if let input = pendingInitialInput ?? startupInput, !input.isEmpty {
-            if input.utf8.contains(where: { $0 >= 0x80 }) {
-                NSLog("[glint] initial input has non-ASCII text; ghostty will garble it: %@", input)
-            }
             inputBuf = strdup(input)
             cfg.initial_input = UnsafePointer(inputBuf)
         }

@@ -1199,13 +1199,9 @@ enum BacklogStart {
         return tokens.contains(noDaemonFlag) ? command : command + " " + noDaemonFlag
     }
 
-    /// `179-glint-开工发提示词慢.md` → `179-glint-1a2b3c4d.md`. The start
-    /// command reaches the shell through ghostty's `initial_input`, which
-    /// mangles every non-ASCII byte (it escapes them as `\xNN`, then reads
-    /// each escape back as the code point U+00NN). A Chinese file name made
-    /// `cat` miss the file, the agent came up with an empty prompt and only
-    /// got it 20 s later from `WorkspaceStore.watchStartPrompt`. So the
-    /// name stays ASCII; the hash of the original stem keeps names apart.
+    /// `179-glint-开工发提示词慢.md` → `179-glint-1a2b3c4d.md`. A short ASCII
+    /// stem keeps the command compact on screen and avoids zsh metacharacters.
+    /// The hash of the original stem keeps names apart.
     static func promptFileName(for url: URL, suffix: String = "") -> String {
         let stem = url.deletingPathExtension().lastPathComponent
         let ext = url.pathExtension.isEmpty ? "md" : url.pathExtension
