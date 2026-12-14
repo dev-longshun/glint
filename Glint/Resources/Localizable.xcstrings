@@ -10597,17 +10597,6 @@
         }
       }
     },
-    "Started %@ in the new workspace with the prompt.": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已在新工作区启动 %@，提示词已带进去。"
-          }
-        }
-      }
-    },
     "Reopen Workspace": {
       "extractionState": "manual",
       "localizations": {
@@ -10696,17 +10685,6 @@
         }
       }
     },
-    "Command for Start": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "开工时运行的命令"
-          }
-        }
-      }
-    },
     "Copy only": {
       "extractionState": "manual",
       "localizations": {
@@ -10725,17 +10703,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "双终端开工"
-          }
-        }
-      }
-    },
-    "Started %@ (doing) and %@ (checking) side by side.": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已左右分屏启动 %1$@（执行）和 %2$@（验收）。"
           }
         }
       }
@@ -10784,35 +10751,92 @@
         }
       }
     },
-    "Executor for Pair Start": {
-      "extractionState": "manual",
+    "CX Start": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "双终端开工的执行者"
+            "value": "CX 开工"
           }
         }
       }
     },
-    "Pair Start runs this in the left pane to do the work, e.g. codex, cx. Glint adds --no-daemon for Codex, or it can't see Codex stop.": {
-      "extractionState": "manual",
+    "CC Start": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "双终端开工时在左边窗格运行，负责干活，例如 codex、cx。Codex 会自动加上 --no-daemon，否则 Glint 看不到它停下。"
+            "value": "CC 开工"
           }
         }
       }
     },
-    "Starting a to-do opens a workspace and runs this with the prompt as the first message, e.g. claude, cc, codex. Leave empty to copy the prompt instead. Pair Start runs it in the right pane as the reviewer, with Edit and Write turned off.": {
-      "extractionState": "manual",
+    "Started %@ with the prompt. It's on the clipboard too.": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "开工时新开工作区并运行这条命令，提示词作为第一条消息带进去，例如 claude、cc、codex。留空则改为复制提示词。双终端开工时它在右边窗格当验收者，禁用 Edit 和 Write。"
+            "value": "已在新工作区用 %@ 开工，提示词也复制到了剪贴板。"
+          }
+        }
+      }
+    },
+    "Started %@ to run this with Codex. Codex's output is on the left.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已用 %@ 开工，它会指挥 Codex 做完；左边是 Codex 的实时输出。"
+          }
+        }
+      }
+    },
+    "The agent didn't get the prompt. It's on the clipboard: paste it in.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent 没收到提示词。提示词在剪贴板里，粘贴进去即可。"
+          }
+        }
+      }
+    },
+    "Command for CC Start": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CC 开工运行的命令"
+          }
+        }
+      }
+    },
+    "CC Start opens a workspace and runs this with the prompt as the first message, e.g. claude, cc. Leave empty to copy the prompt instead. Pair Start runs it too, with Edit and Write turned off, to direct Codex and check its work.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CC 开工会新开工作区，运行这条命令并把提示词作为第一条消息，例如 claude、cc。留空则改为复制提示词。双终端开工也用它启动 Claude（禁用 Edit 和 Write），由它指挥 Codex 并验收。"
+          }
+        }
+      }
+    },
+    "Command for CX Start": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CX 开工运行的命令"
+          }
+        }
+      }
+    },
+    "CX Start runs this with the prompt instead, e.g. codex, cx. Glint adds --no-daemon, or it can't see Codex's status. Leave empty to copy the prompt instead.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CX 开工改用这条命令带上提示词，例如 codex、cx。Glint 会自动补上 --no-daemon，否则看不到 Codex 的状态。留空则改为复制提示词。"
           }
         }
       }

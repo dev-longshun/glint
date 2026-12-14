@@ -316,7 +316,7 @@ private struct MapTodoCard: View {
         loadedPrompt = body
     }
 
-    private func start(_ item: BacklogItem, confirmWaiting: Int? = nil, pair: Bool = false) {
+    private func start(_ item: BacklogItem, confirmWaiting: Int? = nil, kind: StartKind = .claude) {
         if let number = confirmWaiting {
             let alert = NSAlert()
             alert.messageText = String(localized: "#\(number) isn't finished yet")
@@ -325,7 +325,7 @@ private struct MapTodoCard: View {
             alert.addButton(withTitle: String(localized: "Cancel"))
             guard alert.runModal() == .alertFirstButtonReturn else { return }
         }
-        if let id = BacklogActions.requestStart(item, store: store, pair: pair) {
+        if let id = BacklogActions.requestStart(item, store: store, kind: kind) {
             store.revealWorkspaceInMainWindow(id)
         }
     }
@@ -355,20 +355,24 @@ private struct MapTodoCard: View {
                 act { backlog, fresh in
                     guard backlog.approve(fresh, prompt: fresh.prompt),
                           let approved = backlog.item(id: fresh.id) else { return }
-                    start(approved, pair: approved.isPair)
+                    start(approved, kind: StartKind.primary(for: approved))
                 }
             }
         case .ready, .waiting:
-            // Left to right: 加入收件箱 · 开工 · 双终端开工. The main one is
-            // the pair start on a deterministic to-do, else the plain start;
-            // neither while the stage before isn't finished.
+            // Left to right: 加入收件箱 · CX 开工 · CC 开工 · 双终端开工. The
+            // main one is the pair start on a deterministic to-do, else CC
+            // 开工; none while the stage before isn't finished.
             inboxButton
-            if case let .waiting(number) = phase {
-                TUIButton("Start") { act { start($1, confirmWaiting: number) } }
-                TUIButton("Pair Start") { act { start($1, confirmWaiting: number, pair: true) } }
-            } else {
-                TUIButton("Start", primary: !item.isPair) { act { start($1) } }
-                TUIButton("Pair Start", primary: item.isPair) { act { start($1, pair: true) } }
+            let waiting: Int? = { if case let .waiting(number) = phase { return number } else { return nil } }()
+            let primary: StartKind? = waiting == nil ? StartKind.primary(for: item) : nil
+            TUIButton("CX Start", primary: primary == .codex) {
+                act { start($1, confirmWaiting: waiting, kind: .codex) }
+            }
+            TUIButton("CC Start", primary: primary == .claude) {
+                act { start($1, confirmWaiting: waiting, kind: .claude) }
+            }
+            TUIButton("Pair Start", primary: primary == .pair) {
+                act { start($1, confirmWaiting: waiting, kind: .pair) }
             }
         case .doing:
             TUIButton("Done") { act { $0.markDone($1) } }
@@ -376,7 +380,7 @@ private struct MapTodoCard: View {
                 TUIButton("Go to Workspace", primary: true) { store.revealWorkspaceInMainWindow(ws.id) }
             } else {
                 TUIButton(item.workspace == nil ? "Start" : "Reopen Workspace", primary: true) {
-                    act { start($1, pair: $1.isPair) }
+                    act { start($1, kind: StartKind.primary(for: $1)) }
                 }
             }
         case .reported:

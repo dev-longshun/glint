@@ -1,18 +1,18 @@
 import XCTest
 @testable import Glint
 
-/// Fork: pair start (双终端开工). Pins the parts Glint owns: the executor
-/// always gets `--no-daemon` (else Glint never hears Codex stop), the
-/// reviewer's flags can't swallow its prompt, the "executor stopped" line
-/// fires on the right transitions, and the pair is read from the backlog.
+/// Fork: 开工 and pair start (双终端开工). Pins the parts Glint owns: CX
+/// 开工 always gets `--no-daemon`, the reviewer's flags can't swallow its
+/// prompt, Glint types a lost first prompt in only where it's safe, the
+/// run files `glint pair run` reads, and the pair is read from the backlog.
 final class PairStartTests: XCTestCase {
-    func testExecutorCommandAlwaysCarriesNoDaemonForCodex() {
-        XCTAssertEqual(PairStart.executorCommand(""), "codex --no-daemon")
-        XCTAssertEqual(PairStart.executorCommand("codex"), "codex --no-daemon")
-        XCTAssertEqual(PairStart.executorCommand(" cx "), "cx --no-daemon")
-        XCTAssertEqual(PairStart.executorCommand("codex --no-daemon -a never"), "codex --no-daemon -a never")
-        XCTAssertEqual(PairStart.executorCommand("claude --dangerously-skip-permissions"),
-                       "claude --dangerously-skip-permissions", "other agents don't take the flag")
+    func testCodexStartAlwaysCarriesNoDaemon() {
+        XCTAssertEqual(BacklogStart.launchCommand("codex", agent: .codex), "codex --no-daemon")
+        XCTAssertEqual(BacklogStart.launchCommand(" cx ", agent: .codex), "cx --no-daemon")
+        XCTAssertEqual(BacklogStart.launchCommand("codex --no-daemon -a never", agent: .codex), "codex --no-daemon -a never")
+        XCTAssertEqual(BacklogStart.launchCommand("", agent: .codex), "", "empty = copy the prompt")
+        XCTAssertEqual(BacklogStart.launchCommand("cc", agent: .claude), "cc")
+        XCTAssertEqual(BacklogStart.savedCommand(.codex, UserDefaults(suiteName: "pair-\(UUID().uuidString)")!), "codex")
     }
 
     func testReviewerPromptComesBeforeTheVariadicFlag() {
@@ -21,33 +21,53 @@ final class PairStartTests: XCTestCase {
         let line = PairStart.reviewerCommandLine(PairStart.reviewerCommand(""), promptFile: file)
         XCTAssertEqual(line, #"claude "$(cat ~/'.glint/backlog/prompts/168-glint-x-reviewer.md')" --disallowedTools Edit Write NotebookEdit"#)
         XCTAssertEqual(PairStart.reviewerCommand("cc"), "cc")
+        XCTAssertEqual(PairStart.logCommandLine(URL(fileURLWithPath: "/tmp/runs/168.log")),
+                       "clear; tail -n +1 -F '/tmp/runs/168.log'")
     }
 
-    func testExecutorStoppedOnlyAfterWorking() {
-        XCTAssertTrue(PairStart.executorStopped(from: .thinking, to: .justCompleted))
-        XCTAssertTrue(PairStart.executorStopped(from: .tool, to: .needsReply))
-        XCTAssertTrue(PairStart.executorStopped(from: .thinking, to: .needsPermission))
-        XCTAssertTrue(PairStart.executorStopped(from: .compacting, to: .failed))
-        XCTAssertFalse(PairStart.executorStopped(from: nil, to: .idle), "Codex coming up isn't a stop")
-        XCTAssertFalse(PairStart.executorStopped(from: .idle, to: .justCompleted))
-        XCTAssertFalse(PairStart.executorStopped(from: .thinking, to: .tool))
-        XCTAssertTrue(PairStart.reviewerCanTakeNotice(.idle))
-        XCTAssertTrue(PairStart.reviewerCanTakeNotice(.justCompleted))
-        XCTAssertFalse(PairStart.reviewerCanTakeNotice(.thinking))
-        XCTAssertFalse(PairStart.reviewerCanTakeNotice(.needsPermission))
+    func testLostStartPromptIsTypedOnlyIntoAnIdleAgent() {
+        typealias C = StartPromptCheck
+        XCTAssertEqual(C.decide(status: .idle, surfaceLive: true, userTyped: false, lastTry: false), .type)
+        XCTAssertEqual(C.decide(status: .thinking, surfaceLive: true, userTyped: false, lastTry: false), .done)
+        XCTAssertEqual(C.decide(status: .justCompleted, surfaceLive: true, userTyped: false, lastTry: false), .done)
+        XCTAssertEqual(C.decide(status: .needsPermission, surfaceLive: true, userTyped: false, lastTry: false), .done)
+        XCTAssertEqual(C.decide(status: .idle, surfaceLive: true, userTyped: true, lastTry: false), .done,
+                       "the user took over")
+        XCTAssertEqual(C.decide(status: nil, surfaceLive: true, userTyped: false, lastTry: false), .wait,
+                       "no agent seen yet: may still be a shell")
+        XCTAssertEqual(C.decide(status: .idle, surfaceLive: false, userTyped: false, lastTry: false), .wait)
+        XCTAssertEqual(C.decide(status: nil, surfaceLive: true, userTyped: false, lastTry: true), .giveUp)
     }
 
-    func testReviewerPromptNamesThePanesAndTheRules() {
+    func testReviewerPromptDirectsCodexAndCommits() {
         let item = BacklogItem(url: URL(fileURLWithPath: "/tmp/165-woaideyu-拼写一轮.md"), number: 165,
                                title: "拼写一轮", project: "/tmp/woaideyu", status: .todo,
                                node: "词汇与词典/拼写背词")
-        let prompt = PairStart.reviewerPrompt(item: item, executorPane: "WS:0", reviewerPane: "WS:1")
-        for needle in ["#165", "WS:0", "glint todo show 165", #"glint map --feature "拼写背词""#,
-                       "glint todo criteria 165", "glint pane send WS:0", "glint pane read WS:0",
+        let prompt = PairStart.reviewerPrompt(item: item, logFile: URL(fileURLWithPath: "/tmp/runs/165.log"))
+        for needle in ["#165", "glint todo show 165", #"glint map --feature "拼写背词""#,
+                       "glint todo criteria 165", "glint pair run 165 --file -", "run_in_background",
+                       "/tmp/runs/165.log", "git commit", "不推送",
                        "glint todo report 165", "glint todo prompt", "glint todo done 165", "三轮"] {
             XCTAssertTrue(prompt.contains(needle), needle)
         }
-        XCTAssertEqual(PairStart.stoppedNotice(executorPane: "WS:0").hasPrefix("【执行者停下了】用 glint pane read WS:0"), true)
+        XCTAssertFalse(prompt.contains("glint pane send"), "Codex isn't driven by typing into a pane any more")
+    }
+
+    func testPairRunFilesForTheCLI() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("pairrun-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let run = PairRun(number: 165, backlogDirectory: dir)
+        XCTAssertEqual(run.specFile.path, dir.appendingPathComponent("runs/165.json").path)
+        XCTAssertTrue(run.prepare(project: "/tmp/woaideyu", fresh: true))
+        let spec = try JSONSerialization.jsonObject(with: Data(contentsOf: run.specFile)) as? [String: String]
+        XCTAssertEqual(spec?["project"], "/tmp/woaideyu")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: run.logFile.path))
+
+        try Data("abc".utf8).write(to: run.sessionFile)
+        XCTAssertTrue(run.prepare(project: "/tmp/woaideyu", fresh: false))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: run.sessionFile.path), "reopening carries on")
+        XCTAssertTrue(run.prepare(project: "/tmp/woaideyu", fresh: true))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: run.sessionFile.path), "a fresh start, a new session")
     }
 
     func testPairIsReadFromTheBacklog() throws {

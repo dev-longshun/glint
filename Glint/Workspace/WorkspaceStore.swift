@@ -734,15 +734,14 @@ final class WorkspaceStore: ObservableObject {
     var paneAgentState: [WorkspacePaneKey: PaneAgentState] {
         get { activity.paneAgentState }
         set {
-            let old = activity.paneAgentState
             activity.paneAgentState = newValue
-            // Fork: pair start — tell the reviewer when the executor stops.
-            pairStatusesChanged(from: old, to: newValue)
+            // Fork: 开工 — the agent took its first prompt.
+            if !startPromptWatches.isEmpty { noteStartPromptTaken(newValue) }
         }
     }
-    /// Fork: pair start. "The executor stopped" lines waiting for the
-    /// reviewer pane to finish its own turn, keyed by the reviewer pane.
-    private var pendingPairNotices: [WorkspacePaneKey: String] = [:]
+    /// Fork: 开工. Panes launched with the to-do's prompt as their first
+    /// message, until the agent is seen working on it (see `watchStartPrompt`).
+    private var startPromptWatches: [WorkspacePaneKey: StartPromptWatch] = [:]
     /// Agent panes released by idle hibernation, waiting to resume when shown.
     /// Drives the sidebar's "Hibernated" badge. Non-persistent.
     var hibernatedAgentPanes: Set<WorkspacePaneKey> {
@@ -2352,8 +2351,8 @@ final class WorkspaceStore: ObservableObject {
               !view.isTakenOffline,
               // Fork: the phone may still answer this pane from Telegram.
               !ConfirmationRelay.shared.hasLivePush(pane: Self.paneHandle(key)),
-              // Fork: a pair start's two agents wait on each other; asleep,
-              // neither the hand-over nor the "executor stopped" line lands.
+              // Fork: in a pair start Claude sits idle while Codex runs in
+              // its background task; asleep, it would never hear it finish.
               !PairRegistry.shared.isActive(key.workspace),
               let state = paneAgentState[key],
               AgentHibernationPolicy.isHibernatable(state.status),
@@ -3701,12 +3700,12 @@ final class WorkspaceStore: ObservableObject {
     }
 
     /// Fork: pair start (双终端开工). A new workspace split left / right:
-    /// the executor command in the left pane (`PairStart.executorPane`),
-    /// the reviewer in the right (`PairStart.reviewerPane`), which gets the
-    /// keyboard. Same folder and naming as `controlCreateWorkspace`.
-    func controlCreatePairWorkspace(cwd: String, name: String?, executorInput: String,
+    /// Codex's log in the left pane (`PairStart.logPane`), Claude in the
+    /// right (`PairStart.reviewerPane`), which gets the keyboard. Same
+    /// folder and naming as `controlCreateWorkspace`.
+    func controlCreatePairWorkspace(cwd: String, name: String?, logInput: String,
                                     reviewerInput: String) -> Result<UUID, WorkspaceControlError> {
-        let created = controlCreateWorkspace(cwd: cwd, name: name, initialInput: executorInput)
+        let created = controlCreateWorkspace(cwd: cwd, name: name, initialInput: logInput)
         guard case let .success(made) = created else {
             if case let .failure(error) = created { return .failure(error) }
             return .failure(.badRequest)
@@ -3714,7 +3713,7 @@ final class WorkspaceStore: ObservableObject {
         let id = made.workspace
         guard let i = workspaces.firstIndex(where: { $0.id == id }),
               let t = workspaces[i].selectedTabIndex else { return .failure(.badRequest) }
-        let left = PairStart.executorPane, right = PairStart.reviewerPane
+        let left = PairStart.logPane, right = PairStart.reviewerPane
         let cwd = workspaces[i].panes[left]?.workingDirectory
         workspaces[i].panes[right] = Pane(id: right, title: "zsh", workingDirectory: cwd)
         workspaces[i].nextPaneSeq = max(workspaces[i].nextPaneSeq, right.value + 1)
@@ -3725,46 +3724,69 @@ final class WorkspaceStore: ObservableObject {
         return .success(id)
     }
 
-    /// Fork: pair start. Called on every agent status write. When the left
-    /// pane of a running pair stops working, queue a line for the right
-    /// pane; deliver queued lines to reviewers whose turn is over.
-    private func pairStatusesChanged(from old: [WorkspacePaneKey: PaneAgentState],
-                                     to new: [WorkspacePaneKey: PaneAgentState]) {
-        var stopped: [WorkspacePaneKey] = []
-        for (key, state) in new where key.pane == PairStart.executorPane
-            && PairStart.executorStopped(from: old[key]?.status, to: state.status) {
-            stopped.append(key)
-        }
-        guard !stopped.isEmpty || !pendingPairNotices.isEmpty else { return }
-        let changed = new.contains { old[$0.key]?.status != $0.value.status }
-        guard !stopped.isEmpty || changed else { return }
-        // Off the setter: delivery types into a terminal, and the status
-        // write that got us here may be part of a bigger update.
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            let active = stopped.isEmpty ? [] : PairRegistry.shared.activeWorkspaces()
-            for key in stopped where active.contains(key.workspace) {
-                let reviewer = WorkspacePaneKey(workspace: key.workspace, pane: PairStart.reviewerPane)
-                guard self.paneExists(reviewer) else { continue }
-                NSLog("[glint] pair: executor %@ stopped, telling reviewer", Self.paneHandle(key))
-                self.pendingPairNotices[reviewer] = PairStart.stoppedNotice(executorPane: Self.paneHandle(key))
-            }
-            self.deliverPairNotices()
+    struct StartPromptWatch {
+        let text: String
+        let since: Date
+    }
+
+    /// Fork: 开工 types `agent "$(cat prompt)"` into a new pane. Sometimes
+    /// the agent comes up with an empty input box anyway (a startup notice
+    /// can eat the first message). Watch the pane: once the agent is seen
+    /// working the prompt arrived; if it's still sitting idle a while later,
+    /// type the prompt into its input box and press Return, once. Only into
+    /// an agent Glint knows is idle and nobody has typed into since: never
+    /// into a bare shell, where the prompt would run as commands.
+    func watchStartPrompt(_ text: String, workspace: UUID, pane: PaneID) {
+        guard !text.isEmpty else { return }
+        let key = WorkspacePaneKey(workspace: workspace, pane: pane)
+        startPromptWatches[key] = StartPromptWatch(text: text, since: Date())
+        scheduleStartPromptCheck(key, after: Self.startPromptChecks)
+    }
+
+    /// Seconds after the start to look again; the agent may take a while
+    /// to come up (first run, an update, a slow MCP server).
+    static let startPromptChecks: [TimeInterval] = [20, 40, 70, 120]
+
+    private func scheduleStartPromptCheck(_ key: WorkspacePaneKey, after delays: [TimeInterval]) {
+        guard let first = delays.first, let watch = startPromptWatches[key] else { return }
+        let due = watch.since.addingTimeInterval(first)
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(0, due.timeIntervalSinceNow)) { [weak self] in
+            self?.checkStartPrompt(key, rest: Array(delays.dropFirst()))
         }
     }
 
-    private func deliverPairNotices() {
-        for (key, text) in pendingPairNotices {
-            guard paneExists(key) else { pendingPairNotices[key] = nil; continue }
-            guard PairStart.reviewerCanTakeNotice(paneAgentState[key]?.status),
-                  let view = surfaceViews[key], view.hasLiveSurface else { continue }
-            pendingPairNotices[key] = nil
-            view.injectText(text)
-            // Same pause as `deliverConfirmation`: let the TUI take the paste
-            // before Return.
+    private func noteStartPromptTaken(_ states: [WorkspacePaneKey: PaneAgentState]) {
+        for key in startPromptWatches.keys {
+            guard let status = states[key]?.status else { continue }
+            if StartPromptCheck.promptTaken(status) { startPromptWatches[key] = nil }
+        }
+    }
+
+    private func checkStartPrompt(_ key: WorkspacePaneKey, rest: [TimeInterval]) {
+        guard let watch = startPromptWatches[key] else { return }
+        guard paneExists(key) else { startPromptWatches[key] = nil; return }
+        let view = surfaceViews[key]
+        let typed = view?.lastUserInputAt.map { $0 > watch.since } ?? false
+        switch StartPromptCheck.decide(status: paneAgentState[key]?.status,
+                                       surfaceLive: view?.hasLiveSurface ?? false,
+                                       userTyped: typed, lastTry: rest.isEmpty) {
+        case .done:
+            startPromptWatches[key] = nil
+        case .wait:
+            scheduleStartPromptCheck(key, after: rest)
+        case .type:
+            startPromptWatches[key] = nil
+            guard let view else { return }
+            NSLog("[glint] start: %@ came up without its prompt, typing it in", Self.paneHandle(key))
+            view.injectText(watch.text)
+            // Same pause as `deliverConfirmation`: let the TUI take the
+            // bracketed paste before Return.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak view] in
                 view?.injectKey(.special(keycode: 36))
             }
+        case .giveUp:
+            startPromptWatches[key] = nil
+            BacklogStore.shared.flash(String(localized: "The agent didn't get the prompt. It's on the clipboard: paste it in."))
         }
     }
 

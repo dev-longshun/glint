@@ -223,7 +223,7 @@ struct BacklogReviewView: View {
         BacklogReviewState.shared.discard()
         if start, let fresh = backlog.item(id: item.id) {
             // Let the card leave before a capacity alert can appear.
-            DispatchQueue.main.async { BacklogActions.requestStart(fresh, store: store) }
+            DispatchQueue.main.async { BacklogActions.requestStart(fresh, store: store, kind: StartKind.primary(for: fresh)) }
         }
     }
 
@@ -437,7 +437,7 @@ struct BacklogNewView: View {
         case let .success(item):
             BacklogReviewState.shared.discard()
             if start {
-                DispatchQueue.main.async { BacklogActions.requestStart(item, store: store) }
+                DispatchQueue.main.async { BacklogActions.requestStart(item, store: store, kind: StartKind.primary(for: item)) }
             } else {
                 backlog.flash(item.number.map { String(localized: "Added #\($0).") } ?? String(localized: "Added."))
             }

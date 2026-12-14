@@ -21,6 +21,7 @@ Usage / 用法:
   glint [--debug | --socket PATH] todo criteria N --file FILE
   glint [--debug | --socket PATH] todo done N
   glint todo help
+  glint pair run N (--file FILE | --text TEXT) [--new]
   glint install [--directory DIR]
   glint uninstall [--directory DIR]
   glint --help
@@ -47,7 +48,9 @@ map prints a project's map (~/.glint/projects) as text: features, what is built,
 map 把项目地图打印成文字：有哪些功能、做到什么程度、还有哪些待办。
 todo add/prompt/report/criteria write to-do files in ~/.glint/backlog; --file - reads stdin. See `glint todo help`.
 todo add/prompt/report/criteria 改写待办文件；--file - 从标准输入读。干活的 Agent 先看 glint todo help。
-todo done is only for the reviewer of a pair start (mode: pair, in progress). / todo done 只给双终端开工的验收者用。
+todo done is only for the reviewer of a pair start (mode: pair, in progress). / todo done 只给双终端开工的负责人用。
+pair run hands a pair start's task to Codex (codex exec, no approvals) and waits; later runs resume the same session.
+pair run 把双终端开工的任务交给 Codex（codex exec，不等批准）并等它做完；再次运行接着同一个会话。
 Install creates ~/.local/bin/glint; add ~/.local/bin to PATH if needed.
 安装创建 ~/.local/bin/glint 链接；必要时将 ~/.local/bin 加入 PATH。
 Reinstall is refused; uninstall removes only this CLI's link.
@@ -92,18 +95,20 @@ Glint 项目地图 · 干活的 Agent 怎么配合
      用用户的口吻，不规定怎么实现。
   3. 告诉用户：#N 已标为待验收，请在 Glint 里验收后点「完成」；下一阶段 #M 的提示词已更新。
 
-双终端开工（只给验收者看）
-  用户点「双终端开工」时，左边窗格是执行者（Codex），右边是验收者（Claude）。验收者的提示词由 Glint 写好，
-  里面有两边窗格的地址。验收者额外用两条命令：
+双终端开工（只给负责人看）
+  用户点「双终端开工」时，右边是 Claude（负责人），左边窗格实时显示 Codex 的输出。负责人的提示词由 Glint 写好。
+  负责人不写代码，额外用三条命令：
     glint todo criteria N --file 标准.md   写待办的「验收标准」一节：编译命令、要跑的测试、哪些行为要对
-    glint todo done N                      验收通过后标完成，文件头记一行 closed_by: claude
+    glint pair run N --file 任务.md         把任务交给 Codex（codex exec，不等批准），做完打印它的最终答复；
+                                           再次运行接着同一个 Codex 会话，用来返工。用 Bash 后台跑，跑完会通知
+    glint todo done N                      验收通过、提交之后标完成，文件头记一行 closed_by: claude
   todo done 只对 mode: pair、进行中、已经写过阶段小结（todo report）的那一条有效，其余一律拒绝。
-  它只给双终端的验收者用：执行者、普通开工的 Agent 都不能用它。
-  执行者停下时，Glint 会在验收者的窗格里打一行「【执行者停下了】」。
-  来回三轮还不合格，或碰到要用户拿主意的事：只 report 写清卡在哪，不标完成，交给用户。
+  它只给双终端的负责人用：Codex、普通开工的 Agent 都不能用它。
+  验收通过就提交（只提交这条任务改的文件，不推送）；来回三轮还不合格，或碰到要用户拿主意的事：
+  不提交、不标完成，只 report 写清卡在哪，交给用户。
 
 规矩
-  - 你不能把待办标成完成，也不改别的待办的状态：验收是用户的事（双终端的验收者除外，见上一节）。
+  - 你不能把待办标成完成，也不改别的待办的状态：验收是用户的事（双终端的负责人除外，见上一节）。
   - 项目里另有任务档案（docs/tasks/*.md）的，详细过程照常记在档案里。
     阶段的状态和交接提示词以待办为准，提示词里写上档案路径即可，不要两边各写一套。
   - --file - 表示从标准输入读。临时文件写在系统临时目录，不要留在项目里。
@@ -436,13 +441,154 @@ private func transact(_ invocation: Invocation) throws -> [String: Any] {
     }
 }
 
+// MARK: pair run
+
+/// `glint pair run N`: the reviewer of a pair start (双终端开工) hands
+/// Codex its task. Runs `codex exec` in the to-do's project with approvals
+/// and the sandbox off (nobody is there to approve), writes everything
+/// to the log the left pane shows, waits, then prints Codex's last
+/// message. Later runs resume the same Codex session. Works on files the
+/// app wrote at pair start under ~/.glint/backlog/runs/ (`PairRun` in
+/// Glint/Workspace/PairStart.swift): keep the names in step.
+private enum PairRunCommand {
+    static func run(_ arguments: ArraySlice<String>) throws -> Int32 {
+        var args = arguments
+        let number = try todoNumber(&args)
+        var text: String?
+        var fresh = false
+        while let option = args.first {
+            args.removeFirst()
+            switch option {
+            case "--new": fresh = true
+            case "--file", "--text":
+                guard text == nil else { throw CLIError("Give the task once / 只能给一次任务", code: 2) }
+                guard let value = args.first else { throw CLIError("\(option) requires a value / 需要参数值", code: 2) }
+                args.removeFirst()
+                if option == "--text" {
+                    text = value
+                } else if value == "-" {
+                    text = String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self)
+                } else {
+                    guard let data = FileManager.default.contents(atPath: absolutePath(value)) else {
+                        throw CLIError("Cannot read file / 读不到文件: \(value)", code: 2)
+                    }
+                    text = String(decoding: data, as: UTF8.self)
+                }
+            default: throw CLIError("Unknown option / 未知选项: \(option)", code: 2)
+            }
+        }
+        guard let task = text?.trimmingCharacters(in: .whitespacesAndNewlines), !task.isEmpty else {
+            throw CLIError("Give the task with --file FILE (- for stdin) or --text TEXT / 用 --file 或 --text 给出任务", code: 2)
+        }
+
+        let fm = FileManager.default
+        let runs = fm.homeDirectoryForCurrentUser.appendingPathComponent(".glint/backlog/runs", isDirectory: true)
+        let spec = runs.appendingPathComponent("\(number).json")
+        guard let data = fm.contents(atPath: spec.path),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let project = object["project"] as? String else {
+            throw CLIError("#\(number) wasn't started with Pair Start (or Glint is too old). / #\(number) 不是双终端开工的待办（或 Glint 版本太旧）。")
+        }
+        var isDir: ObjCBool = false
+        guard fm.fileExists(atPath: project, isDirectory: &isDir), isDir.boolValue else {
+            throw CLIError("Project folder not found / 项目目录不存在: \(project)")
+        }
+
+        // One run at a time per to-do.
+        let lockPath = runs.appendingPathComponent("\(number).lock").path
+        let lock = open(lockPath, O_CREAT | O_RDWR, 0o600)
+        guard lock >= 0, flock(lock, LOCK_EX | LOCK_NB) == 0 else {
+            throw CLIError("Codex is still working on #\(number); wait for that run to finish. / #\(number) 的上一轮还没跑完，等它结束。")
+        }
+        defer { flock(lock, LOCK_UN); close(lock) }
+
+        let sessionFile = runs.appendingPathComponent("\(number).session")
+        let roundFile = runs.appendingPathComponent("\(number).round")
+        let lastFile = runs.appendingPathComponent("\(number).last.md")
+        let logFile = runs.appendingPathComponent("\(number).log")
+        if fresh { try? fm.removeItem(at: sessionFile) }
+        let session = fm.contents(atPath: sessionFile.path)
+            .map { String(decoding: $0, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) }
+            .flatMap { $0.isEmpty ? nil : $0 }
+        let round = (session == nil ? 0 : (fm.contents(atPath: roundFile.path)
+            .flatMap { Int(String(decoding: $0, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)) } ?? 0)) + 1
+        try? Data(String(round).utf8).write(to: roundFile, options: .atomic)
+        try? fm.removeItem(at: lastFile)
+
+        if !fm.fileExists(atPath: logFile.path) { fm.createFile(atPath: logFile.path, contents: nil) }
+        guard let log = FileHandle(forWritingAtPath: logFile.path) else {
+            throw CLIError("Cannot write the log / 写不了日志: \(logFile.path)")
+        }
+        defer { try? log.close() }
+        let start = log.seekToEndOfFile()
+        let stamp = DateFormatter.localizedString(from: Date(), dateStyle: .none, timeStyle: .medium)
+        log.write(Data("\n━━━━ 第 \(round) 轮 · \(stamp) ━━━━\n\(task)\n━━━━━━━━━━━━━━━━━━━━\n".utf8))
+
+        var codexArgs = ["codex", "exec"]
+        if let session { codexArgs.append("resume") }
+        codexArgs += ["--dangerously-bypass-approvals-and-sandbox", "--skip-git-repo-check",
+                      "-o", lastFile.path]
+        if let session { codexArgs.append(session) } else { codexArgs += ["-C", project] }
+        codexArgs.append("-")
+
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        process.arguments = codexArgs
+        process.currentDirectoryURL = URL(fileURLWithPath: project, isDirectory: true)
+        // Codex's hooks would report as the pane the reviewer runs in.
+        var env = ProcessInfo.processInfo.environment
+        for key in ["GLINT_PANE_ID", "GLINT_AGENT_SOCK", "GLINT_PANE_FILE"] { env[key] = nil }
+        process.environment = env
+        let input = Pipe()
+        process.standardInput = input
+        process.standardOutput = log
+        process.standardError = log
+        do { try process.run() } catch {
+            throw CLIError("Cannot start codex; is it on PATH? / 启动不了 codex，PATH 里有吗？ \(error.localizedDescription)")
+        }
+        input.fileHandleForWriting.write(Data(task.utf8))
+        try? input.fileHandleForWriting.close()
+        process.waitUntilExit()
+        let status = process.terminationStatus
+        log.write(Data("\n━━━━ 第 \(round) 轮结束 · 退出码 \(status) ━━━━\n".utf8))
+
+        // The first round's session id, for the next round's resume.
+        if session == nil, let reader = FileHandle(forReadingAtPath: logFile.path) {
+            reader.seek(toFileOffset: start)
+            let written = String(decoding: reader.readDataToEndOfFile(), as: UTF8.self)
+            try? reader.close()
+            if let line = written.split(separator: "\n").first(where: { $0.hasPrefix("session id:") }) {
+                let id = line.dropFirst("session id:".count).trimmingCharacters(in: .whitespaces)
+                if !id.isEmpty { try? Data(id.utf8).write(to: sessionFile, options: .atomic) }
+            }
+        }
+
+        let last = fm.contents(atPath: lastFile.path).map { String(decoding: $0, as: UTF8.self) } ?? ""
+        var out = "Codex 第 \(round) 轮结束（退出码 \(status)）。\n"
+        if last.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            out += "没有拿到最终答复。日志最后几十行：\n" + tail(of: logFile, lines: 40)
+        } else {
+            out += "Codex 的最终答复：\n" + last
+        }
+        out += "\n完整过程：tail -n 200 \(logFile.path)\n"
+        FileHandle.standardOutput.write(Data(out.utf8))
+        return status == 0 ? 0 : 1
+    }
+
+    static func tail(of file: URL, lines: Int) -> String {
+        guard let data = FileManager.default.contents(atPath: file.path) else { return "" }
+        let all = String(decoding: data, as: UTF8.self).split(separator: "\n", omittingEmptySubsequences: false)
+        return all.suffix(lines).joined(separator: "\n")
+    }
+}
+
 private func run() throws {
     var remaining = CommandLine.arguments.dropFirst()
     let socketPath = try parseSocketOptions(&remaining)
     let args = Array(remaining)
     let helpPrefixes = [[], ["panes"], ["pane"], ["pane", "read"], ["pane", "send"],
                         ["pane", "key"], ["pane", "focus"], ["workspace"], ["workspace", "new"],
-                        ["install"], ["uninstall"], ["map"], ["todo"]]
+                        ["install"], ["uninstall"], ["map"], ["todo"], ["pair"], ["pair", "run"]]
     if args.isEmpty || args == ["help"]
         || (args.last == "--help" && helpPrefixes.contains(Array(args.dropLast()))) {
         print(help)
@@ -450,6 +596,12 @@ private func run() throws {
     }
     if args == ["todo", "help"] {
         print(todoGuide)
+        return
+    }
+    if args.first == "pair" {
+        guard args.count >= 2, args[1] == "run" else { throw CLIError("Expected pair run / 请输入 pair run", code: 2) }
+        let code = try PairRunCommand.run(args.dropFirst(2))
+        if code != 0 { exit(code) }
         return
     }
     if args.first == "install" || args.first == "uninstall" {

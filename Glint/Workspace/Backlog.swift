@@ -959,16 +959,20 @@ final class BacklogStore: ObservableObject {
     }
 
     /// New workspace in the project folder, named after the to-do, file
-    /// marked 进行中. With a start command (Settings → Assistant) the agent
-    /// is launched there with the prompt as its first message; without one
-    /// the prompt goes on the clipboard. The capacity warning is the
-    /// caller's job (it's a question for the user, not a refusal).
-    func start(_ item: BacklogItem, in store: WorkspaceStore, today: Date = Date(),
-               launch: String? = BacklogStart.savedCommand(),
+    /// marked 进行中. The agent (CC 开工 = Claude Code, CX 开工 = Codex;
+    /// commands in Settings → Assistant) is launched there with the prompt
+    /// as its first message. The prompt also goes on the clipboard, and
+    /// Glint types it in itself if the agent comes up without it
+    /// (`WorkspaceStore.watchStartPrompt`). An empty command = the old way:
+    /// clipboard only. The capacity warning is the caller's job (it's a
+    /// question for the user, not a refusal).
+    func start(_ item: BacklogItem, in store: WorkspaceStore, agent: StartAgent = .claude,
+               today: Date = Date(), launch: String? = nil,
                copy: (String) -> Void = BacklogStore.copyToPasteboard) -> Result<UUID, StartError> {
         if let problem = startProblem(item) { return .failure(problem) }
         guard let project = item.project else { return .failure(.noProject) }
-        let command = launch?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let raw = (launch ?? BacklogStart.savedCommand(agent)).trimmingCharacters(in: .whitespacesAndNewlines)
+        let command = BacklogStart.launchCommand(raw, agent: agent)
         var input: String?
         if !command.isEmpty, !item.prompt.isEmpty {
             let file = promptFile(for: item)
@@ -981,13 +985,14 @@ final class BacklogStore: ObservableObject {
         case let .success(created): workspaceID = created.workspace
         case .failure: return .failure(.createFailed)
         }
-        if input == nil { copy(item.prompt) }
+        if !item.prompt.isEmpty { copy(item.prompt) }
         guard markStarted(item, workspace: workspaceID, today: today, pair: false) else {
             return .failure(.writeFailed)
         }
         if input != nil {
+            store.watchStartPrompt(item.prompt, workspace: workspaceID, pane: PaneID(value: 0))
             let name = command.split(separator: " ").first.map(String.init) ?? command
-            flash(String(localized: "Started \(name) in the new workspace with the prompt."))
+            flash(String(localized: "Started \(name) with the prompt. It's on the clipboard too."))
         } else {
             flash(String(localized: "Prompt copied. Paste it into the new workspace."))
         }
@@ -995,40 +1000,42 @@ final class BacklogStore: ObservableObject {
     }
 
     /// Pair start (双终端开工): the same as `start` — workspace, 进行中,
-    /// inbox, one slot — but split left/right: the executor (Codex by
-    /// default) on the left waits for its task, the reviewer (the start
-    /// command, Claude by default, with Edit / Write turned off) on the
-    /// right gets a prompt Glint writes: set the finish line, hand the work
-    /// over, check it, close it. Marks the to-do `mode: pair`, since
+    /// inbox, one slot — but nobody has to watch it. Claude Code (the CC
+    /// start command, with Edit / Write turned off) runs in the right pane
+    /// with a prompt Glint writes: set the finish line, hand the work to
+    /// Codex with `glint pair run` (`codex exec` in the background), check
+    /// it, send it back or commit and close it. The left pane shows Codex's
+    /// output as it runs. Marks the to-do `mode: pair`, since
     /// `glint todo done` only works on those.
     func startPair(_ item: BacklogItem, in store: WorkspaceStore, today: Date = Date(),
-                   reviewer: String = BacklogStart.savedCommand(),
-                   executor: String = PairStart.savedExecutorCommand()) -> Result<UUID, StartError> {
+                   reviewer: String = BacklogStart.savedCommand(.claude)) -> Result<UUID, StartError> {
         if let problem = startProblem(item) { return .failure(problem) }
         guard let project = item.project else { return .failure(.noProject) }
+        guard let number = item.number else { return .failure(.writeFailed) }
+        let run = PairRun(number: number, backlogDirectory: directory)
+        // A fresh start begins a new Codex session; reopening one in
+        // progress carries on with the same one.
+        guard run.prepare(project: project, fresh: item.status != .doing) else { return .failure(.writeFailed) }
         let file = PairStart.reviewerPromptFile(for: item, in: directory)
-        let executorLine = PairStart.executorCommand(executor)
-        let reviewerLine = PairStart.reviewerCommandLine(PairStart.reviewerCommand(reviewer), promptFile: file)
+        let reviewerCommand = PairStart.reviewerCommand(reviewer)
+        let reviewerLine = PairStart.reviewerCommandLine(reviewerCommand, promptFile: file)
         let workspaceID: UUID
         switch store.controlCreatePairWorkspace(cwd: project, name: item.workspaceName,
-                                                executorInput: executorLine, reviewerInput: reviewerLine) {
+                                                logInput: PairStart.logCommandLine(run.logFile),
+                                                reviewerInput: reviewerLine) {
         case let .success(id): workspaceID = id
         case .failure: return .failure(.createFailed)
         }
-        // Written before the run loop turns, so before the shell reads it:
-        // the prompt names the panes, which needs the workspace id.
-        let prompt = PairStart.reviewerPrompt(
-            item: item,
-            executorPane: WorkspaceStore.paneHandle(.init(workspace: workspaceID, pane: PairStart.executorPane)),
-            reviewerPane: WorkspaceStore.paneHandle(.init(workspace: workspaceID, pane: PairStart.reviewerPane)))
+        // Written before the run loop turns, so before the shell reads it.
+        let prompt = PairStart.reviewerPrompt(item: item, logFile: run.logFile)
         guard writePrompt(prompt, to: file) else { return .failure(.writeFailed) }
         guard markStarted(item, workspace: workspaceID, today: today, pair: true) else {
             return .failure(.writeFailed)
         }
         PairRegistry.shared.invalidate()
-        let left = executorLine.split(separator: " ").first.map(String.init) ?? executorLine
-        let right = PairStart.reviewerCommand(reviewer).split(separator: " ").first.map(String.init) ?? "claude"
-        flash(String(localized: "Started \(left) (doing) and \(right) (checking) side by side."))
+        store.watchStartPrompt(prompt, workspace: workspaceID, pane: PairStart.reviewerPane)
+        let name = reviewerCommand.split(separator: " ").first.map(String.init) ?? reviewerCommand
+        flash(String(localized: "Started \(name) to run this with Codex. Codex's output is on the left."))
         return .success(workspaceID)
     }
 
@@ -1126,29 +1133,84 @@ final class BacklogStore: ObservableObject {
     }
 }
 
+/// Fork: did the agent 开工 launched get its first prompt? Pure logic
+/// for `WorkspaceStore.watchStartPrompt`.
+enum StartPromptCheck {
+    enum Action: Equatable { case done, wait, type, giveUp }
+
+    /// Anything but idle means the agent has been given something to do.
+    static func promptTaken(_ status: PaneAgentStatus) -> Bool {
+        switch status {
+        case .idle: return false
+        case .thinking, .tool, .compacting, .needsPermission, .needsReply, .justCompleted, .failed: return true
+        }
+    }
+
+    /// Type the prompt in only when Glint knows an agent is sitting idle
+    /// in the pane: with no status it may still be a shell, and the prompt
+    /// would run as commands.
+    static func decide(status: PaneAgentStatus?, surfaceLive: Bool, userTyped: Bool, lastTry: Bool) -> Action {
+        if userTyped { return .done }
+        if let status, promptTaken(status) { return .done }
+        if status == .idle, surfaceLive { return .type }
+        return lastTry ? .giveUp : .wait
+    }
+}
+
+/// Fork: which agent 开工 launches. CC 开工 / CX 开工 on the cards.
+enum StartAgent: Equatable {
+    case claude, codex
+}
+
+/// Fork: the three start buttons, left to right: CX 开工, CC 开工, 双终端开工.
+enum StartKind: Equatable {
+    case codex, claude, pair
+
+    /// The main (rightmost-lit) one for a to-do: the pair start on a
+    /// deterministic one, else CC 开工.
+    static func primary(for item: BacklogItem) -> StartKind { item.isPair ? .pair : .claude }
+}
+
 /// Fork: what 开工 types into the new workspace. Kept in UserDefaults:
-/// a per-machine preference (`cc`, `claude`, `codex`…), not shared data.
+/// a per-machine preference (`cc`, `cx`, `claude`, `codex`…), not shared data.
 enum BacklogStart {
     static let commandKey = "glint.backlog.startCommand"
     static let defaultCommand = "claude"
+    static let codexCommandKey = "glint.backlog.codexStartCommand"
+    static let defaultCodexCommand = "codex"
 
     /// Empty means the old way: prompt on the clipboard, nothing launched.
-    static func savedCommand(_ defaults: UserDefaults = .standard) -> String {
-        defaults.string(forKey: commandKey) ?? defaultCommand
+    static func savedCommand(_ agent: StartAgent = .claude, _ defaults: UserDefaults = .standard) -> String {
+        switch agent {
+        case .claude: return defaults.string(forKey: commandKey) ?? defaultCommand
+        case .codex: return defaults.string(forKey: codexCommandKey) ?? defaultCodexCommand
+        }
+    }
+
+    /// Codex 0.157+ runs the TUI against a shared daemon whose hooks carry
+    /// the env of whichever pane started it, so Glint would never see this
+    /// pane's status (AGENTS.md item 7): CX 开工 always adds `--no-daemon`.
+    static let noDaemonFlag = "--no-daemon"
+
+    static func launchCommand(_ raw: String, agent: StartAgent) -> String {
+        let command = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard agent == .codex, !command.isEmpty else { return command }
+        let tokens = command.split(whereSeparator: \.isWhitespace).map(String.init)
+        return tokens.contains(noDaemonFlag) ? command : command + " " + noDaemonFlag
+    }
+
+    /// `~/'.glint/backlog/prompts/165 x.md'`: short on screen, safe in zsh.
+    static func shellPath(_ url: URL) -> String {
+        let path = url.path
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        if path.hasPrefix(home + "/") { return "~/" + quote(String(path.dropFirst(home.count + 1))) }
+        return quote(path)
     }
 
     /// `claude "$(cat ~/'.glint/backlog/prompts/165-x.md')"`: the shell
     /// reads the file, so the prompt's quotes and newlines arrive intact.
     static func commandLine(_ command: String, promptFile: URL) -> String {
-        let path = promptFile.path
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        let shown: String
-        if path.hasPrefix(home + "/") {
-            shown = "~/" + quote(String(path.dropFirst(home.count + 1)))
-        } else {
-            shown = quote(path)
-        }
-        return "\(command) \"$(cat \(shown))\""
+        "\(command) \"$(cat \(shellPath(promptFile)))\""
     }
 
     static func quote(_ text: String) -> String {

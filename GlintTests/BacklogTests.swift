@@ -156,12 +156,12 @@ final class BacklogTests: XCTestCase {
         var copied: [String] = []
 
         let review = try XCTUnwrap(backlog.item(id: "008-review.md"))
-        XCTAssertEqual(backlog.start(review, in: store, launch: nil, copy: { copied.append($0) }), .failure(.needsReview))
+        XCTAssertEqual(backlog.start(review, in: store, launch: "", copy: { copied.append($0) }), .failure(.needsReview))
         XCTAssertEqual(store.workspaces.count, before)
 
         let todo = try XCTUnwrap(backlog.item(id: "007-newapi-测速超时.md"))
         let day = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-03T04:00:00Z"))
-        let id = try backlog.start(todo, in: store, today: day, launch: nil, copy: { copied.append($0) }).get()
+        let id = try backlog.start(todo, in: store, today: day, launch: "", copy: { copied.append($0) }).get()
         XCTAssertEqual(store.workspaces.count, before + 1)
         XCTAssertEqual(store.workspaces.first { $0.id == id }?.displayName, "newapi-测速超时")
         XCTAssertEqual(copied, [todo.prompt])
@@ -233,7 +233,7 @@ final class BacklogTests: XCTestCase {
         let item = try XCTUnwrap(backlog.item(id: "020-planned.md"))
 
         let id = try backlog.start(item, in: store, launch: "cc", copy: { copied.append($0) }).get()
-        XCTAssertTrue(copied.isEmpty, "the agent gets the prompt; the clipboard is left alone")
+        XCTAssertEqual(copied, [item.prompt], "the agent gets the prompt, and it's on the clipboard in case it doesn't")
         let file = backlog.promptFile(for: item)
         XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), item.prompt + "\n")
         let started = try XCTUnwrap(backlog.item(id: "020-planned.md"))

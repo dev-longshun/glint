@@ -406,15 +406,23 @@ struct BacklogRow: View {
             } else if item.workspace != nil {
                 TUIButton("Back to To Do") { backlog.setStatus(item, .todo) }
             } else {
-                TUIButton("Start") { BacklogActions.requestStart(item, store: store) }
+                TUIButton("Start") { BacklogActions.requestStart(item, store: store, kind: StartKind.primary(for: item)) }
             }
             TUIButton("Done", primary: item.workspace != nil && workspace == nil) {
                 backlog.markDone(item)
             }
         case .todo:
-            TUIButton("Start", primary: !item.isPair) { BacklogActions.requestStart(item, store: store) }
-            TUIButton("Pair Start", primary: item.isPair) {
-                BacklogActions.requestStart(item, store: store, pair: true)
+            // CX 开工 · CC 开工 · 双终端开工; the main one is the pair start
+            // on a deterministic to-do, else CC 开工.
+            let primary = StartKind.primary(for: item)
+            TUIButton("CX Start", primary: primary == .codex) {
+                BacklogActions.requestStart(item, store: store, kind: .codex)
+            }
+            TUIButton("CC Start", primary: primary == .claude) {
+                BacklogActions.requestStart(item, store: store, kind: .claude)
+            }
+            TUIButton("Pair Start", primary: primary == .pair) {
+                BacklogActions.requestStart(item, store: store, kind: .pair)
             }
         case .parked:
             TUIButton("Unpark", primary: true) { backlog.setStatus(item, .todo) }
@@ -444,8 +452,9 @@ struct BacklogRow: View {
             Button("Done") { backlog.markDone(item) }
             Divider()
         case .todo:
-            Button("Start") { BacklogActions.requestStart(item, store: store) }
-            Button("Pair Start") { BacklogActions.requestStart(item, store: store, pair: true) }
+            Button("CX Start") { BacklogActions.requestStart(item, store: store, kind: .codex) }
+            Button("CC Start") { BacklogActions.requestStart(item, store: store, kind: .claude) }
+            Button("Pair Start") { BacklogActions.requestStart(item, store: store, kind: .pair) }
             if inQuadrant { Button("Done") { backlog.markDone(item) } }
             Divider()
         case .review, .parked, .done, .dropped:
@@ -715,7 +724,7 @@ enum BacklogActions {
 
     /// Returns the new workspace, nil when it didn't start.
     @discardableResult
-    static func requestStart(_ item: BacklogItem, store: WorkspaceStore, pair: Bool = false) -> UUID? {
+    static func requestStart(_ item: BacklogItem, store: WorkspaceStore, kind: StartKind = .claude) -> UUID? {
         let backlog = BacklogStore.shared
         guard let fresh = backlog.item(id: item.id) else { return nil }
         if fresh.status == .review {
@@ -724,7 +733,13 @@ enum BacklogActions {
         }
         // Already counted when it's the one in progress being given a workspace.
         if fresh.status != .doing, !confirmCapacity(for: fresh) { return nil }
-        switch pair ? backlog.startPair(fresh, in: store) : backlog.start(fresh, in: store) {
+        let result: Result<UUID, BacklogStore.StartError>
+        switch kind {
+        case .claude: result = backlog.start(fresh, in: store, agent: .claude)
+        case .codex: result = backlog.start(fresh, in: store, agent: .codex)
+        case .pair: result = backlog.startPair(fresh, in: store)
+        }
+        switch result {
         case let .success(id):
             return id
         case let .failure(error):

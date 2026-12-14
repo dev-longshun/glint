@@ -451,7 +451,7 @@ struct MapControl {
             return try BacklogDocument.setField(text, "reported", stamp)
         }
         if item.isPair, item.status == .doing {
-            return "#\(number) 的阶段小结已写入（待验收）。你是双终端的验收者的话：验收标准都过了，重写下一阶段的提示词后 glint todo done \(number)；要交给用户的，到这里停下。"
+            return "#\(number) 的阶段小结已写入（待验收）。你是双终端的负责人的话：验收标准都过了、已经提交，重写下一阶段的提示词后 glint todo done \(number)；要交给用户的，到这里停下。"
         }
         return "#\(number) 已标为待验收，阶段小结已写入。提醒用户：在 Glint 里验收后点「完成」，下一阶段才会变成可开工。"
     }
@@ -475,7 +475,7 @@ struct MapControl {
         let item = try item(number, openOnly: true)
         guard item.isPair else {
             throw Failure("#\(number) is not a pair to-do / #\(number) 不是确定性任务（没有 mode: pair），"
-                + "只有用户能在 Glint 里标完成。glint todo done 只给双终端开工的验收者用")
+                + "只有用户能在 Glint 里标完成。glint todo done 只给双终端开工的负责人用")
         }
         guard item.status == .doing else {
             throw Failure("#\(number) is not in progress / #\(number) 不在进行中（\(item.status.rawValue)），"
