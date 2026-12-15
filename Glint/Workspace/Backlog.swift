@@ -90,6 +90,9 @@ struct BacklogItem: Identifiable, Equatable {
     var closedBy: String?
     /// The 验收标准 section the reviewer writes before handing the work over.
     var criteria: String = ""
+    /// Fork: the agent session saved when 完成并关闭 closed the workspace,
+    /// so the History page can bring the conversation back.
+    var resume: BacklogResume?
 
     /// Shown in the to-do panel. A stage planned on the map stays off the
     /// panel until it's put in the inbox; anything being worked on shows.
@@ -142,7 +145,7 @@ enum BacklogDocument {
     /// `title` keep any `#` they contain.
     private static let commentedKeys: Set<String> = ["id", "weight", "status", "created", "started", "closed", "workspace",
                                                      "images", "quadrant", "rank", "after", "reported", "inbox",
-                                                     "mode", "closed_by"]
+                                                     "mode", "closed_by", "resume_agent", "resume_session"]
 
     static func lines(_ text: String) -> [String] {
         text.replacingOccurrences(of: "\r\n", with: "\n")
@@ -363,8 +366,44 @@ enum BacklogDocument {
             inbox: nonEmpty("inbox"),
             isPair: nonEmpty("mode")?.lowercased() == pairMode,
             closedBy: nonEmpty("closed_by"),
-            criteria: parsed.criteria
+            criteria: parsed.criteria,
+            resume: BacklogResume(fields: f)
         )
+    }
+}
+
+/// Fork: what it takes to reopen a closed to-do's agent conversation. Stored
+/// as `resume_*` lines in the to-do file; the command itself is rebuilt (and
+/// its pieces re-validated) by `PaneAgentKind.restoreCommand` at restore time,
+/// never read back from the file as a shell line.
+struct BacklogResume: Equatable {
+    var agent: String
+    var session: String
+    var cwd: String
+    var flags: [String] = []
+    var codexHome: String?
+
+    init(agent: String, session: String, cwd: String, flags: [String] = [], codexHome: String? = nil) {
+        self.agent = agent
+        self.session = session
+        self.cwd = cwd
+        self.flags = flags
+        self.codexHome = codexHome
+    }
+
+    init?(fields f: [String: String]) {
+        guard let agent = f["resume_agent"], !agent.isEmpty,
+              let session = f["resume_session"], !session.isEmpty,
+              let cwd = f["resume_cwd"], !cwd.isEmpty else { return nil }
+        self.init(agent: agent, session: session, cwd: (cwd as NSString).expandingTildeInPath,
+                  flags: (f["resume_flags"] ?? "").split(separator: " ").map(String.init),
+                  codexHome: f["resume_codex_home"].flatMap { $0.isEmpty ? nil : $0 })
+    }
+
+    /// Lines for `BacklogDocument.setField`, single-line values only.
+    var fileFields: [(String, String)] {
+        [("resume_agent", agent), ("resume_session", session), ("resume_cwd", cwd),
+         ("resume_flags", flags.joined(separator: " ")), ("resume_codex_home", codexHome ?? "")]
     }
 }
 
@@ -748,6 +787,20 @@ final class BacklogStore: ObservableObject {
 
     func item(id: String) -> BacklogItem? { items.first { $0.id == id } }
 
+    /// Fork: the most recently finished to-dos (完成 only), newest first,
+    /// read from done/ for the History page.
+    nonisolated static func recentlyDone(in directory: URL, limit: Int = 60) -> [BacklogItem] {
+        let folder = directory.appendingPathComponent("done", isDirectory: true)
+        let urls = (try? FileManager.default.contentsOfDirectory(
+            at: folder, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
+        let items = urls.filter { $0.pathExtension.lowercased() == "md" }.compactMap { url -> BacklogItem? in
+            guard let text = try? String(contentsOf: url, encoding: .utf8) else { return nil }
+            let item = BacklogDocument.item(url: url, text: text)
+            return item.problem == nil && item.status == .done ? item : nil
+        }
+        return Array(items.sorted { ($0.closed ?? "", $0.number ?? 0) > ($1.closed ?? "", $1.number ?? 0) }.prefix(limit))
+    }
+
     func waitingFor(_ item: BacklogItem) -> Int? {
         guard item.status == .todo, item.reported == nil, let after = item.after,
               items.contains(where: { $0.number == after && $0.problem == nil }) else { return nil }
@@ -883,10 +936,12 @@ final class BacklogStore: ObservableObject {
         let fresh = Self.read(item.url)
         guard fresh.status == .doing, let id = fresh.workspace, id == item.workspace,
               store.workspaces.contains(where: { $0.id == id && !$0.archived }) else { return }
+        // Taken before the workspace goes: History needs it to reopen the chat.
+        let resume = store.backlogResume(workspace: id)
         store.deleteWorkspace(id) {
             let current = Self.read(fresh.url)
             guard current.status == .doing, current.workspace == id else { return false }
-            return markDone(current)
+            return close(current, as: .done, resume: resume)
         }
     }
 
@@ -898,12 +953,15 @@ final class BacklogStore: ObservableObject {
     /// 完成 or 放弃: set the status and the `closed` time, then move the
     /// file into done/.
     @discardableResult
-    func close(_ item: BacklogItem, as status: BacklogStatus, now: Date = Date()) -> Bool {
+    func close(_ item: BacklogItem, as status: BacklogStatus, now: Date = Date(),
+               resume: BacklogResume? = nil) -> Bool {
         precondition(status.isClosed)
         knownPlacement[item.id] = nil
         guard rewrite(item, { text in
-            let text = try BacklogDocument.setField(text, "status", status.rawValue)
-            return try BacklogDocument.setField(text, "closed", Self.minuteString(now))
+            var text = try BacklogDocument.setField(text, "status", status.rawValue)
+            text = try BacklogDocument.setField(text, "closed", Self.minuteString(now))
+            for (key, value) in resume?.fileFields ?? [] { text = try BacklogDocument.setField(text, key, value) }
+            return text
         }) else {
             return false
         }

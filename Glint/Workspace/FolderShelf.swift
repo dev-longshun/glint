@@ -334,6 +334,8 @@ enum SidePanelTab: String {
     case folders
     /// Daily recap of finished to-dos (RecapPanel).
     case recap
+    /// Fork: recently finished to-dos, to reopen their conversations.
+    case history
 }
 
 @MainActor

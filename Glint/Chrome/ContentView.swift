@@ -105,6 +105,7 @@ struct ContentView: View {
                         switch SidePanelTab(rawValue: sidePanelTab) ?? .backlog {
                         case .folders: FoldersPanel()
                         case .recap: RecapPanel()
+                        case .history: HistoryPanel()
                         case .backlog: BacklogPanel()
                         }
                     }

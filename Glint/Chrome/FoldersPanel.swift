@@ -395,6 +395,8 @@ struct SidePanelTabs: View {
             item(.folders, "Folders")
             Text(verbatim: "│").foregroundStyle(TUIStyle.dimmer)
             item(.recap, "Recap")
+            Text(verbatim: "│").foregroundStyle(TUIStyle.dimmer)
+            item(.history, "History")
         }
     }
 

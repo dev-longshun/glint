@@ -202,3 +202,9 @@
    - 提交规范优先读被提交仓库的 `.claude/skills/protocol-dev/references/commit-guide.md`，没有就用内置副本（模板仓库原文）。
    - 中转站：`TaskProviderLaunch.claudeConfiguration` 是从 `prepare` 的 Claude 分支抽出来的，开工和一键提交共用，凭据仍只走 `glint provider key` 管道。`ProviderCommand.resolve` 改为 internal 供 `commit` 找 `claude`。
    - 测试：`QuickCommitTests`、`scripts/test-cli.py` 的 `CommitCommandTests`（假 claude 真提交、dry-run 不漏 key、首选失败换备用）。上游若改顶栏按钮组或 `GitStatusPopover`：保留这两个挂点。
+
+26. **历史任务页（右侧面板第四个页签）**
+   - `Glint/Chrome/HistoryPanel.swift`：列出 `done/` 里最近 60 个「完成」的任务（`BacklogStore.recentlyDone`），点一下：工作区还开着就跳过去，否则按任务文件里存的会话在新工作区恢复（`WorkspaceStore.reopenClosedBacklog`）。`SidePanelTab.history`、`SidePanelTabs`、`ContentView` 的 switch 要保留。
+   - 为什么要存会话：「完成并关闭」会 `deleteWorkspace`，会话 ID 随工作区一起没了。所以 `markDoneAndCloseWorkspace` 在关之前用 `WorkspaceStore.backlogResume` 取（优先 Claude 窗格），经 `BacklogStore.close(resume:)` 写进任务文件的 `resume_agent / resume_session / resume_cwd / resume_flags / resume_codex_home`（`BacklogResume`）。恢复时命令由 `PaneAgentKind.restoreCommand` 重新拼，不把文件里的内容当 shell 行执行。
+   - 只有「完成并关闭」会存；普通「完成」工作区还开着，历史里显示「工作区还开着」。这个功能上线前关掉的任务没有会话，列表里灰显。
+   - 测试：`BacklogResumeTests`。
