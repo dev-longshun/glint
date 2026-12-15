@@ -55,6 +55,7 @@
    - 跨版本直接装最新：`installAndRelaunch` 在已知版本时下载前也重新查一次（查不到就装已知的），否则后台 30 分钟前查到的旧版本会被装上，得连升两次；`pickAsset` 按版本号取最大，不依赖 GitHub 返回顺序；打开侧边栏更新弹窗时 `refreshIfStale`（距上次检查 ≥1 分钟才查）；release 请求不走 URL 缓存（GitHub 给 max-age=60）。测试 `UpdaterVersionTests.testPickAssetChoosesHighestVersion`  
    - `Glint/App/UpstreamTracker.swift`：compare 接口统计上游 `chenbstack:main` 未合并提交数  
    - `Glint/Chrome/SidebarUpdateBadges.swift`：「新建工作区」右侧的更新 / 上游胶囊与弹窗；`ContentView` 齿轮红点；`SettingsView`「显示上游新提交」开关  
+   - `SettingsView` 关于页「检查更新」行（`AboutUpdateRow`）：显示更新状态，按钮按阶段在「检查」「下载并安装」「退出并安装」之间切换；状态文案和可用条件是 `UpdaterController` 的扩展 `statusText` / `canStartManualCheck` / `canStartInstall`，和通用页的更新卡片共用  
    - 上游若改更新流程、`installAndRelaunch` 或侧边栏底部布局：保留以上入口与退出流程，不得退回直接 `NSApp.terminate(nil)`  
 
 10. **⌘R 重命名工作区快捷键**  

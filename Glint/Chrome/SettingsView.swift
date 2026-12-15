@@ -497,10 +497,7 @@ private struct UpdatesCard: View {
                 Button("Check") {
                     updater.checkForUpdates()
                 }
-                .disabled(!updater.canCheckForUpdates
-                          || updater.phase == .downloading
-                          || updater.phase == .installing
-                          || updater.phase == .readyToInstall)
+                .disabled(!updater.canStartManualCheck)
             }
             SettingsDivider()
             SettingsRow("Install update",
@@ -528,25 +525,7 @@ private struct UpdatesCard: View {
 
     @ViewBuilder
     private var updateStatusLabel: some View {
-        let text: String = {
-            if !updater.statusMessage.isEmpty { return updater.statusMessage }
-            switch updater.phase {
-            case .idle: return String(localized: "Not checked yet")
-            case .checking: return String(localized: "Checking for updates…")
-            case .upToDate: return String(localized: "You're up to date.")
-            case .available:
-                if let v = updater.availableVersion {
-                    return String(format: String(localized: "Update available: %@"), v)
-                }
-                return String(localized: "Update available")
-            case .downloading: return String(localized: "Downloading update…")
-            case .installing: return String(localized: "Installing update…")
-            case .readyToInstall:
-                return String(localized: "The new version is ready. Quit Glint to finish installing.")
-            case .failed: return String(localized: "Update failed")
-            }
-        }()
-        Text(text)
+        Text(updater.statusText)
             .font(.system(size: 12))
             .foregroundStyle(updater.phase == .failed ? Color.red.opacity(0.85) : Theme.text2)
             .lineLimit(3)
@@ -554,14 +533,7 @@ private struct UpdatesCard: View {
             .frame(maxWidth: 260, alignment: .trailing)
     }
 
-    private var canInstall: Bool {
-        switch updater.phase {
-        case .available, .failed, .upToDate, .idle:
-            return updater.canCheckForUpdates
-        case .checking, .downloading, .installing, .readyToInstall:
-            return false
-        }
-    }
+    private var canInstall: Bool { updater.canStartInstall }
 
     private var oneClickSubtitle: String {
         // SettingsRow wraps subtitle in LocalizedStringKey — pass English keys
@@ -3074,6 +3046,89 @@ private struct ArchivedPane: View {
     }
 }
 
+/// Shared by the General → Updates card and the About pane's check row.
+extension UpdaterController {
+    var statusText: String {
+        if !statusMessage.isEmpty { return statusMessage }
+        switch phase {
+        case .idle: return String(localized: "Not checked yet")
+        case .checking: return String(localized: "Checking for updates…")
+        case .upToDate: return String(localized: "You're up to date.")
+        case .available:
+            if let v = availableVersion {
+                return String(format: String(localized: "Update available: %@"), v)
+            }
+            return String(localized: "Update available")
+        case .downloading: return String(localized: "Downloading update…")
+        case .installing: return String(localized: "Installing update…")
+        case .readyToInstall:
+            return String(localized: "The new version is ready. Quit Glint to finish installing.")
+        case .failed: return String(localized: "Update failed")
+        }
+    }
+
+    var canStartManualCheck: Bool {
+        canCheckForUpdates
+            && phase != .downloading && phase != .installing && phase != .readyToInstall
+    }
+
+    var canStartInstall: Bool {
+        switch phase {
+        case .available, .failed, .upToDate, .idle:
+            return canCheckForUpdates
+        case .checking, .downloading, .installing, .readyToInstall:
+            return false
+        }
+    }
+}
+
+/// Fork: About pane — check for updates right where the version is shown,
+/// and turn into the install button once a newer build is found.
+private struct AboutUpdateRow: View {
+    @EnvironmentObject var updater: UpdaterController
+    @EnvironmentObject var store: WorkspaceStore
+
+    var body: some View {
+        SettingsRow("Check for updates", subtitle: nil) {
+            HStack(spacing: 10) {
+                if updater.phase == .checking {
+                    ProgressView().controlSize(.small)
+                } else if updater.phase == .downloading {
+                    ProgressView(value: updater.downloadProgress)
+                        .progressViewStyle(.linear)
+                        .frame(width: 80)
+                }
+                Text(verbatim: updater.statusText)
+                    .font(.system(size: 12))
+                    .foregroundStyle(updater.phase == .failed ? Color.red.opacity(0.85) : Theme.text2)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.trailing)
+                    .frame(maxWidth: 220, alignment: .trailing)
+                actionButton
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var actionButton: some View {
+        if updater.phase == .readyToInstall {
+            Button("Quit & Install") { updater.quitToFinishInstall() }
+        } else if updater.availableVersion != nil,
+                  updater.phase == .available || updater.phase == .failed {
+            Button("Download & Install") {
+                // Install may quit the app; close Settings first so the
+                // sheet does not race termination (same as UpdatesCard).
+                store.settingsOpen = false
+                DispatchQueue.main.async { updater.installAndRelaunch() }
+            }
+            .disabled(!updater.canStartInstall)
+        } else {
+            Button("Check") { updater.checkForUpdates() }
+                .disabled(!updater.canStartManualCheck)
+        }
+    }
+}
+
 private struct AboutPane: View {
     @EnvironmentObject var updater: UpdaterController
     @EnvironmentObject var store: WorkspaceStore
@@ -3136,6 +3191,8 @@ private struct AboutPane: View {
                 SettingsRow("Auto-update", subtitle: nil) {
                     StatusPill(label: "GitHub DMG", tone: .ok)
                 }
+                SettingsDivider()
+                AboutUpdateRow()
                 SettingsDivider()
                 SettingsRow("What's New",
                             subtitle: "See what changed in this version.") {
