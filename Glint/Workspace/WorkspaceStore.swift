@@ -819,6 +819,7 @@ final class WorkspaceStore: ObservableObject {
     /// confirm dialog (hosted in ContentView) so every entry point — card menu,
     /// command palette — funnels through the same "this deletes files" gate.
     @Published var pendingWorktreeDelete: UUID? = nil
+    @Published var terminalDocument: TerminalDocument.Preview?
     /// Set when a worktree was created but "bring uncommitted changes" failed to
     /// copy them in. Drives a one-shot warning alert (hosted in ContentView) so
     /// the failure isn't silent — the changes are untouched in the base checkout.
@@ -2347,6 +2348,21 @@ final class WorkspaceStore: ObservableObject {
     struct WorkspacePaneKey: Hashable {
         let workspace: UUID
         let pane: PaneID
+    }
+
+    func documentResolver(for view: GhosttySurfaceView, mouseCaptured: Bool) -> TerminalDocument? {
+        guard let workspace = selectedWorkspace, !workspace.source.isRemote,
+              let key = surfaceViews.first(where: { $0.value === view })?.key,
+              key.workspace == workspace.id, let pane = workspace.panes[key.pane],
+              pane.remoteTarget == nil else { return nil }
+        let process = view.foregroundProcessName() ?? paneProcesses[key] ?? ""
+        guard process.lowercased() != "ssh" else { return nil }
+        if mouseCaptured {
+            let kind = Self.agentKind(named: process) ?? reportedAgentState(key)?.kind
+            guard kind == .claude || kind == .codex else { return nil }
+        }
+        return TerminalDocument(directories: [view.cachedCwd, view.foregroundCwd(),
+                                              pane.workingDirectory, workspace.source.gitPath])
     }
 
     private func resetIdleTerminalTimeouts(now: Date = Date()) {

@@ -398,6 +398,7 @@ enum SidePanel {
     }
 
     static func show(_ tab: SidePanelTab) {
+        WorkspaceStore.current?.terminalDocument = nil
         UserDefaults.standard.set(tab.rawValue, forKey: tabKey)
         UserDefaults.standard.set(true, forKey: BacklogStore.panelOpenKey)
     }
@@ -408,7 +409,7 @@ enum SidePanel {
 
     /// Toolbar buttons: close when already showing `tab`, else show it.
     static func toggle(_ tab: SidePanelTab) {
-        if isOpen && self.tab == tab { close() } else { show(tab) }
+        if isOpen && self.tab == tab && WorkspaceStore.current?.terminalDocument == nil { close() } else { show(tab) }
     }
 
     static func showFoldersWithFocus() {

@@ -95,14 +95,18 @@ struct ContentView: View {
                 }
             }
 
-            if backlogOpen {
+            if backlogOpen || store.terminalDocument != nil {
                 // Terminal-colored, not sidebar glass: the panel is drawn as
                 // a TUI and sits on the terminal side of the window.
                 Group {
-                    switch SidePanelTab(rawValue: sidePanelTab) ?? .backlog {
-                    case .folders: FoldersPanel()
-                    case .recap: RecapPanel()
-                    case .backlog: BacklogPanel()
+                    if let document = store.terminalDocument {
+                        TerminalDocumentPanel(document: document).id(document.id)
+                    } else {
+                        switch SidePanelTab(rawValue: sidePanelTab) ?? .backlog {
+                        case .folders: FoldersPanel()
+                        case .recap: RecapPanel()
+                        case .backlog: BacklogPanel()
+                        }
                     }
                 }
                     .frame(width: sidePanelEffectiveWidth)
@@ -141,6 +145,7 @@ struct ContentView: View {
         }
         .animation(.easeOut(duration: 0.18), value: store.sidebarCollapsed)
         .animation(.easeOut(duration: 0.18), value: backlogOpen)
+        .onChange(of: store.selectedWorkspaceID) { store.terminalDocument = nil }
         // Backdrop is its OWN layer with a plain fade — kept out of the panel's
         // scale/offset transition so the full-screen dim doesn't slide up and
         // grow with the panel (which read as a jarring "snap" from no dim to
@@ -541,8 +546,9 @@ struct ToolbarHeader: View {
                             .frame(width: 1, height: 16)
                     }
                 }
-                let foldersShown = backlogOpen && sidePanelTab == SidePanelTab.folders.rawValue
-                let todosShown = backlogOpen && (SidePanelTab(rawValue: sidePanelTab) ?? .backlog) == .backlog
+                let panelShown = backlogOpen && store.terminalDocument == nil
+                let foldersShown = panelShown && sidePanelTab == SidePanelTab.folders.rawValue
+                let todosShown = panelShown && (SidePanelTab(rawValue: sidePanelTab) ?? .backlog) == .backlog
                 ToolbarIconButton(symbol: "folder",
                                   help: foldersShown ? "Hide Folders" : "Show Folders",
                                   active: foldersShown) {

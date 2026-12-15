@@ -46,6 +46,7 @@ final class GhosttyTickScheduler {
 ///   keyDown dispatch.
 final class GhosttyManager {
     static let shared = GhosttyManager()
+    static let terminalPadding = 16
 
     private(set) var app: ghostty_app_t?
     private var config: ghostty_config_t?
@@ -362,8 +363,8 @@ final class GhosttyManager {
         font-family = Menlo
         font-size = \(size)\(boldStyle)
         scrollback-limit = \(scrollbackLimitBytes)
-        window-padding-x = 16
-        window-padding-y = 16
+        window-padding-x = \(Self.terminalPadding)
+        window-padding-y = \(Self.terminalPadding)
         window-padding-balance = true
         adjust-cell-height = 4
         macos-titlebar-style = hidden
@@ -520,6 +521,14 @@ final class GhosttyManager {
             let shape = action.action.mouse_shape
             DispatchQueue.main.async { view?.mouseShape = shape }
 
+        case GHOSTTY_ACTION_MOUSE_OVER_LINK:
+            let info = action.action.mouse_over_link
+            if Thread.isMainThread, let bytes = info.url, info.len > 0 {
+                MainActor.assumeIsolated {
+                    view?.documentLinkProbe?(String(decoding: UnsafeRawBufferPointer(start: bytes, count: Int(info.len)), as: UTF8.self))
+                }
+            }
+
         case GHOSTTY_ACTION_OPEN_URL:
             let info = action.action.open_url
             guard let cstr = info.url, info.len > 0 else { break }
@@ -530,6 +539,11 @@ final class GhosttyManager {
                 String(decoding: UnsafeBufferPointer(start: bytes, count: Int(info.len)), as: UTF8.self)
             }
             DispatchQueue.main.async {
+                if let view, let store = WorkspaceStore.current,
+                   let url = store.documentResolver(for: view, mouseCaptured: false)?.resolve(urlString) {
+                    store.terminalDocument = .init(url: url)
+                    return
+                }
                 guard let u = URL(string: urlString) else { return }
                 // A `file://` URL points at local content — route it through
                 // the same open-or-reveal guard as a ⌘-clicked text path, so a

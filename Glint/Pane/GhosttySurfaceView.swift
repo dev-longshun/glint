@@ -2245,16 +2245,31 @@ final class GhosttySurfaceView: NSView, NSTextInputClient {
     /// never sees an unmatched release; the flag clears on mouseUp and
     /// every subsequent click behaves normally.
     private var swallowingFocusClick = false
+    private var pendingDocumentClick: (withheldPress: NSEvent?, url: URL)?
+    var documentLinkProbe: ((String) -> Void)?
+    private var documentClickTask: Task<Void, Never>?
 
     override func mouseDown(with event: NSEvent) {
-        if surface == nil {
+        pendingDocumentClick = nil
+        documentClickTask?.cancel()
+        guard let surface else {
             guard ensureLiveSurface() else { return }
             window?.makeFirstResponder(self)
             swallowingFocusClick = true
             return
         }
-        if window?.firstResponder !== self {
-            window?.makeFirstResponder(self)
+        let focusing = window?.firstResponder !== self
+        if focusing { window?.makeFirstResponder(self) }
+        let modifiers = event.modifierFlags.intersection([.command, .shift, .control, .option])
+        if event.clickCount == 1, modifiers.isEmpty || modifiers == .command {
+            let captured = ghostty_surface_mouse_captured(surface)
+            if let url = documentUnderPointer(event, mouseCaptured: captured && modifiers.isEmpty) {
+                let withhold = focusing || captured || modifiers == .command
+                pendingDocumentClick = (withhold ? event : nil, url)
+                if withhold { return }
+            }
+        }
+        if focusing {
             swallowingFocusClick = true
             return
         }
@@ -2279,10 +2294,27 @@ final class GhosttySurfaceView: NSView, NSTextInputClient {
 
     override func mouseDragged(with event: NSEvent) {
         if swallowingFocusClick { return }
+        if let press = pendingDocumentClick?.withheldPress {
+            forwardMousePos(press)
+            forwardMouseButton(press, state: GHOSTTY_MOUSE_PRESS, button: GHOSTTY_MOUSE_LEFT)
+        }
+        pendingDocumentClick = nil
         forwardMousePos(event)
     }
 
     override func mouseUp(with event: NSEvent) {
+        if let pending = pendingDocumentClick, let store = WorkspaceStore.current {
+            pendingDocumentClick = nil
+            let workspace = store.selectedWorkspaceID
+            documentClickTask = Task { @MainActor [weak self, weak store] in
+                try? await Task.sleep(for: .seconds(NSEvent.doubleClickInterval))
+                guard !Task.isCancelled, let self, self.window != nil, let store,
+                      store.selectedWorkspaceID == workspace, self.hostVisible,
+                      TerminalDocument.canPreview(pending.url) else { return }
+                store.terminalDocument = .init(url: pending.url)
+            }
+            if pending.withheldPress != nil { return }
+        }
         if swallowingFocusClick {
             swallowingFocusClick = false
             return
@@ -2467,6 +2499,27 @@ final class GhosttySurfaceView: NSView, NSTextInputClient {
     }
 
     // MARK: - ⌘-click to open files
+
+    private func documentUnderPointer(_ event: NSEvent, mouseCaptured: Bool) -> URL? {
+        guard let surface, let resolver = WorkspaceStore.current?.documentResolver(
+            for: self, mouseCaptured: mouseCaptured
+        ) else { return nil }
+        let local = convert(event.locationInWindow, from: nil)
+        let point = CGPoint(x: local.x, y: bounds.height - local.y)
+        let grid = ghostty_surface_size(surface)
+        let scale = window?.backingScaleFactor ?? 2
+        let inset = topAligned ? GhosttyManager.floatingHeaderInsetPt() ?? 0 : 0
+        guard let cell = TerminalDocument.cell(at: point, grid: grid, scale: scale, inset: inset) else { return nil }
+
+        var link: String?
+        documentLinkProbe = { link = $0 }
+        ghostty_surface_mouse_pos(surface, -1, -1, currentMods([]))
+        ghostty_surface_mouse_pos(surface, point.x, point.y, currentMods(.command))
+        documentLinkProbe = nil
+        forwardMousePos(event)
+        if let link, link.contains("://") || link.hasPrefix("file:") { return resolver.resolve(link) }
+        return resolver.document(on: surface, grid: grid, at: cell) ?? link.flatMap(resolver.resolve)
+    }
 
     /// ⌘-click handler: read the word under the pointer and, if it resolves
     /// to an existing file, open it with the system opener. Returns true when
