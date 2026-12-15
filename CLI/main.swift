@@ -23,6 +23,7 @@ Usage / 用法:
   glint todo help
   glint pair run N (--file FILE | --text TEXT) [--new]
   glint provider dry-run (claude|codex) [PROVIDER_ID] --command COMMAND -- [ARGS...]
+  glint commit [--mode commit|push] [--repo DIR] [--model M] [--provider ID] [--backup-provider ID] [--dry-run]
   glint install [--directory DIR]
   glint uninstall [--directory DIR]
   glint --help
@@ -52,6 +53,8 @@ todo add/prompt/report/criteria 改写待办文件；--file - 从标准输入读
 todo done is only for the reviewer of a pair start (mode: pair, in progress). / todo done 只给双终端开工的负责人用。
 pair run hands a pair start's task to Codex (codex exec, no approvals) and waits; later runs resume the same session.
 pair run 把双终端开工的任务交给 Codex（codex exec，不等批准）并等它做完；再次运行接着同一个会话。
+commit has a lightweight Claude (default haiku) commit the repo's changes per the commit guide, optionally pushing; prints JSON.
+commit 让轻量 Claude（默认 haiku）按提交规范提交仓库改动，--mode push 时顺带推送；输出 JSON。
 Install creates ~/.local/bin/glint; add ~/.local/bin to PATH if needed.
 安装创建 ~/.local/bin/glint 链接；必要时将 ~/.local/bin 加入 PATH。
 Reinstall is refused; uninstall removes only this CLI's link.
@@ -618,6 +621,15 @@ private func run() throws {
         do { try ProviderCommand.run(Array(args.dropFirst())) }
         catch let error as TaskProviderError { throw CLIError(error.cliDescription) }
         catch { throw CLIError("Provider launch failed. Check the provider configuration. / 中转站启动失败，请检查中转站配置。") }
+        return
+    }
+    if args.first == "commit" {
+        do {
+            let code = try CommitCommand.run(Array(args.dropFirst()))
+            if code != 0 { exit(code) }
+        }
+        catch let error as CommitCommandError { throw CLIError(error.message, code: error.code) }
+        catch let error as TaskProviderError { throw CLIError(error.cliDescription) }
         return
     }
     if args.first == "pair" {

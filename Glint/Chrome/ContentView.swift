@@ -474,6 +474,7 @@ private struct SidebarEdgeDivider: View {
 
 struct ToolbarHeader: View {
     @EnvironmentObject var store: WorkspaceStore
+    @ObservedObject private var quickCommit = QuickCommitController.shared
     @EnvironmentObject var updater: UpdaterController
     @AppStorage(BacklogStore.panelOpenKey) private var backlogOpen = false
     @AppStorage(SidePanel.tabKey) private var sidePanelTab = SidePanelTab.backlog.rawValue
@@ -540,6 +541,10 @@ struct ToolbarHeader: View {
                 if let ws = store.selectedWorkspace,
                    ws.source.isWorktree || store.gitStatus(for: ws.id) != nil {
                     HeaderGitButton(ws: ws)
+                    // Fork: one-click commit (QuickCommitButton.swift).
+                    if HeaderQuickCommitButton.shouldShow(ws, store: store, controller: quickCommit) {
+                        HeaderQuickCommitButton(ws: ws)
+                    }
                     if floating {
                         Rectangle()
                             .fill(Theme.overlay(0.10))

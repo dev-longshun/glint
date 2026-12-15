@@ -103,6 +103,32 @@ struct TaskProviderLaunch {
         return env
     }
 
+    /// Shared by task launch and quick commit. Keeps credentials out of the
+    /// settings JSON and the inherited environment: `apiKeyHelper` asks the
+    /// CLI for the key over Claude's private pipe.
+    static func claudeConfiguration(binding: TaskProviderBinding, inherited: [String: String],
+                                    helper: String) -> (settings: [String: Any], environment: [String: String],
+                                                        injectedEnvironmentNames: [String]) {
+        var overrides = [
+            "ANTHROPIC_BASE_URL": binding.baseURL,
+            "ANTHROPIC_AUTH_TOKEN": "", "ANTHROPIC_API_KEY": "", "CLAUDE_CODE_OAUTH_TOKEN": "",
+            "CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR": "", "CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR": "",
+            "ANTHROPIC_CUSTOM_HEADERS": "", "ANTHROPIC_MODEL": "",
+            "CLAUDE_CODE_USE_BEDROCK": "0", "CLAUDE_CODE_USE_VERTEX": "0", "CLAUDE_CODE_USE_FOUNDRY": "0",
+            "CLAUDE_CODE_USE_GATEWAY": "0", "CLAUDE_CODE_USE_ANTHROPIC_AWS": "0", "CLAUDE_CODE_USE_MANTLE": "0",
+            "ANTHROPIC_DEFAULT_OPUS_MODEL": "", "ANTHROPIC_DEFAULT_SONNET_MODEL": "", "ANTHROPIC_DEFAULT_HAIKU_MODEL": "",
+        ]
+        overrides.merge(binding.modelAliases) { _, selected in selected }
+        let settings: [String: Any] = [
+            "env": overrides,
+            "apiKeyHelper": "\(quote(helper)) provider key claude \(quote(binding.id))",
+        ]
+        var env = inherited
+        for key in overrides.keys { env[key] = nil }
+        env[TaskProviderBinding.environmentKey] = binding.encoded
+        return (settings, env, [TaskProviderBinding.environmentKey])
+    }
+
     static func prepare(binding: TaskProviderBinding?, executable: String, arguments: [String],
                         inherited: [String: String], helper: String,
                         providers: CCSwitchProviders = CCSwitchProviders()) throws -> Self {
@@ -146,27 +172,11 @@ struct TaskProviderLaunch {
         }
         switch binding.app {
         case .claude:
-            var overrides = [
-                "ANTHROPIC_BASE_URL": binding.baseURL,
-                "ANTHROPIC_AUTH_TOKEN": "", "ANTHROPIC_API_KEY": "", "CLAUDE_CODE_OAUTH_TOKEN": "",
-                "CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR": "", "CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR": "",
-                "ANTHROPIC_CUSTOM_HEADERS": "", "ANTHROPIC_MODEL": "",
-                "CLAUDE_CODE_USE_BEDROCK": "0", "CLAUDE_CODE_USE_VERTEX": "0", "CLAUDE_CODE_USE_FOUNDRY": "0",
-                "CLAUDE_CODE_USE_GATEWAY": "0", "CLAUDE_CODE_USE_ANTHROPIC_AWS": "0", "CLAUDE_CODE_USE_MANTLE": "0",
-                "ANTHROPIC_DEFAULT_OPUS_MODEL": "", "ANTHROPIC_DEFAULT_SONNET_MODEL": "", "ANTHROPIC_DEFAULT_HAIKU_MODEL": "",
-            ]
-            overrides.merge(binding.modelAliases) { _, selected in selected }
-            // No secret appears in either --settings or the inherited environment. The helper
-            // returns it on Claude's private pipe; CLI settings override user/project env.
-            let settings: [String: Any] = [
-                "env": overrides,
-                "apiKeyHelper": "\(quote(helper)) provider key claude \(quote(binding.id))",
-            ]
-            let data = try JSONSerialization.data(withJSONObject: settings, options: [.sortedKeys])
+            let configuration = claudeConfiguration(binding: binding, inherited: env, helper: helper)
+            let data = try JSONSerialization.data(withJSONObject: configuration.settings, options: [.sortedKeys])
             args += ["--settings", String(decoding: data, as: UTF8.self)]
-            for key in overrides.keys { env[key] = nil }
-            env[TaskProviderBinding.environmentKey] = binding.encoded
-            names = [TaskProviderBinding.environmentKey]
+            env = configuration.environment
+            names = configuration.injectedEnvironmentNames
         case .codex:
             env[TaskProviderBinding.environmentKey] = nil
             let digest = SHA256.hash(data: Data(binding.id.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()

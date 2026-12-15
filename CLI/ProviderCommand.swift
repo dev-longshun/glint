@@ -88,7 +88,7 @@ enum ProviderCommand {
 
     /// Shell startup files are trusted, but their output is neither logged nor evaluated.
     /// A separate session prevents interactive zsh from stealing/stopping on the pane tty.
-    private static func resolve(command: String, app: TaskProviderApp) throws -> [String] {
+    static func resolve(command: String, app: TaskProviderApp) throws -> [String] {
         var fds: [Int32] = [-1, -1]
         guard pipe(&fds) == 0 else { throw TaskProviderError.resolverFailed }
         defer { close(fds[0]); if fds[1] >= 0 { close(fds[1]) } }

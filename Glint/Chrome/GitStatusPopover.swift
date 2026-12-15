@@ -73,6 +73,24 @@ struct GitStatusPopover: View {
                 }
             }
 
+            // Fork: one-click commit, same as the header Commit button.
+            if path != nil, let s = status, s.dirtyCount > 0 || s.ahead > 0 {
+                HStack(spacing: 7) {
+                    popButton(s.dirtyCount > 0 ? "Commit" : "Push", prominent: true) {
+                        close()
+                        QuickCommitController.shared.start(s.dirtyCount > 0 ? .commit : .push,
+                                                           workspaceID: ws.id, store: store)
+                    }
+                    if s.dirtyCount > 0 {
+                        popButton("Commit and Push", prominent: true) {
+                            close()
+                            QuickCommitController.shared.start(.push, workspaceID: ws.id, store: store)
+                        }
+                    }
+                }
+                .disabled(QuickCommitController.shared.isRunning(ws.id))
+            }
+
             // A plain git workspace isn't isolated — offer the one-click jump to
             // a worktree cut from this very repo (the "switch to a worktree"
             // affordance the tab branch chip implies).

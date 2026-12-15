@@ -2096,6 +2096,9 @@ private struct AgentsPane: View {
 
         // Fork: built-in Assistant workspace.
         AssistantCard()
+
+        // Fork: header Commit button.
+        QuickCommitCard()
     }
 
     private func status(for home: CodexHome) -> CodexHomeStatus {

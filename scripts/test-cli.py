@@ -525,5 +525,95 @@ print('AGENT_RESULT ' + json.dumps({'stdin_tty': os.isatty(0), 'stdout_tty': os.
                 self.assertNotIn('fake-pty-key', output)
 
 
+class CommitCommandTests(unittest.TestCase):
+    """`glint commit` end to end with a fake claude that really commits."""
+
+    FAKE_CLAUDE = r"""#!/bin/sh
+cat > "$HOME/last-prompt.txt"
+printf '%s\n' "$@" > "$HOME/last-args.txt"
+case "$*" in
+  *"claude 'primary'"*) printf '{"result":"API Error: 429","is_error":true}\n'; exit 1 ;;
+esac
+git add -A >/dev/null && git commit -qm "feat: ✨ fake" >/dev/null || { printf '{"result":"SKIP nothing","is_error":false}\n'; exit 0; }
+printf '{"result":"OK %s feat: ✨ fake\\n\\n多写一段说明","is_error":false}\n' "$(git rev-parse --short HEAD)"
+"""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix='glint-commit-', dir='/tmp')
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        bin_dir = self.root / 'bin'
+        bin_dir.mkdir()
+        claude = bin_dir / 'claude'
+        claude.write_text(self.FAKE_CLAUDE)
+        claude.chmod(0o700)
+        (self.root / '.zshrc').write_text('export PATH="$HOME/bin:/usr/bin:/bin:/usr/sbin:/sbin"\n')
+        database = self.root / '.cc-switch' / 'cc-switch.db'
+        database.parent.mkdir()
+        with sqlite3.connect(database) as db:
+            db.execute('CREATE TABLE providers(id TEXT,app_type TEXT,name TEXT,settings_config TEXT,sort_index INTEGER)')
+            for pid in ('primary', 'backup'):
+                settings = {'env': {'ANTHROPIC_AUTH_TOKEN': 'fake-commit-key-' + pid,
+                                    'ANTHROPIC_BASE_URL': 'https://relay.example.test'}}
+                db.execute('INSERT INTO providers VALUES(?,?,?,?,0)', (pid, 'claude', pid.title(), json.dumps(settings)))
+        self.repo = self.root / 'repo'
+        self.repo.mkdir()
+        self.env = {'HOME': str(self.root), 'CFFIXED_USER_HOME': str(self.root), 'ZDOTDIR': str(self.root),
+                    'PATH': '/usr/bin:/bin:/usr/sbin:/sbin', 'GIT_CONFIG_GLOBAL': '/dev/null',
+                    'GIT_AUTHOR_NAME': 't', 'GIT_AUTHOR_EMAIL': 't@example.test',
+                    'GIT_COMMITTER_NAME': 't', 'GIT_COMMITTER_EMAIL': 't@example.test',
+                    'LLVM_PROFILE_FILE': str(self.root / 'cli-%p.profraw')}
+        git = lambda *a: subprocess.run(['git', *a], cwd=self.repo, env=self.env, check=True, capture_output=True)
+        git('init', '-q')
+        (self.repo / 'a.txt').write_text('one\n')
+        git('add', 'a.txt')
+        git('commit', '-qm', 'init')
+        (self.repo / 'a.txt').write_text('two\n')
+        (self.repo / '新文件.txt').write_text('new\n')
+
+    def commit(self, *args):
+        return subprocess.run([str(BINARY), 'commit', '--repo', str(self.repo), *args],
+                              cwd=self.root, env=self.env, text=True, capture_output=True, timeout=30)
+
+    def test_dry_run_reports_isolated_claude_invocation(self):
+        result = self.commit('--mode', 'push', '--provider', 'primary', '--dry-run')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        plan = json.loads(result.stdout)
+        self.assertTrue(plan['executable'].endswith('/bin/claude'))
+        args = plan['arguments']
+        for flag in ('-p', '--setting-sources', '--strict-mcp-config', '--no-session-persistence'):
+            self.assertIn(flag, args)
+        self.assertEqual(args[args.index('--setting-sources') + 1], '')
+        self.assertEqual(args[args.index('--permission-mode') + 1], 'bypassPermissions')
+        self.assertEqual(args[args.index('--model') + 1], 'haiku')
+        settings = json.loads(args[args.index('--settings') + 1])
+        self.assertIn('Bash(git push --force:*)', settings['permissions']['deny'])
+        self.assertIn('provider key claude', settings['apiKeyHelper'])
+        self.assertNotIn('fake-commit-key', result.stdout)
+        self.assertIn('然后推送到远程', plan['prompt'])
+        self.assertIn('新文件.txt', plan['prompt'])
+
+    def test_commits_and_falls_back_to_backup_provider(self):
+        result = self.commit('--provider', 'primary', '--backup-provider', 'backup')
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        report = json.loads(result.stdout)
+        self.assertEqual(report['status'], 'ok')
+        self.assertEqual(report['provider'], 'Backup')
+        self.assertEqual(report['title'], 'feat: ✨ fake')
+        status = subprocess.run(['git', 'status', '--porcelain'], cwd=self.repo, env=self.env,
+                                text=True, capture_output=True).stdout
+        self.assertEqual(status, '')
+        self.assertNotIn('fake-commit-key', result.stdout + result.stderr)
+
+    def test_failure_without_backup_exits_nonzero(self):
+        result = self.commit('--provider', 'primary')
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(json.loads(result.stdout)['status'], 'failed')
+
+    def test_rejects_unknown_arguments(self):
+        result = self.commit('--bogus')
+        self.assertEqual(result.returncode, 2)
+
+
 if __name__ == '__main__':
     unittest.main()
