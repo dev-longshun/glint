@@ -180,3 +180,11 @@
    - `CLI/ProviderCommand.swift` 启动时读取凭据；Claude 使用无密钥 `--settings` 和 `glint provider key` 管道，覆盖旧认证 env；Codex 用独立 provider 名、`-c` 和 env_key / env_http_headers。key / 敏感请求头不得进入 argv、持久化、日志或临时文件；`provider dry-run` 只显示参数与打码环境。支持直接 CLI、嵌套/自引用 zsh alias、command/builtin/noglob/nocorrect 前缀及以 "$@" 转发参数的单命令函数；只解析、不 eval 或调用函数体，复杂 shell 包装拒绝执行。解析通过 posix_spawn 的独立 helper 执行 setsid 后启动 zsh，三个标准流不接 tty，10 秒超时杀进程组并回收，避免交互式 zsh 被 SIGTTIN/SIGTTOU 暂停。主启动器保持原会话/前台进程组及 tty，最终 execve 到 Agent。`scripts/test-cli.py` 使用 forkpty 覆盖别名、函数、超时清理和 Agent 的 tty 输入。
    - 保留 Codex `CODEX_HOME`、交互式 `--no-daemon`、pair 子进程清除 GLINT_PANE_ID / GLINT_AGENT_SOCK / GLINT_PANE_FILE；provider 删除、配置坏掉、端点或请求头结构变更时停止，不能回退默认站点。普通终端与秘书工作区不参与。
    - 同步上游时保留两个 target 共用的启动/解析代码、Pane 可选字段和默认分支；测试 `TaskProviderTests` 使用临时 SQLite，不读取真实中转站凭据。
+
+24. **开机自启时 Agent 状态通道建不出来（#253）**
+   - 现象：Glint 由 launchd 启动（开机自启 / Dock / Finder）时文件数软上限是 256，`ghostty_init` 之后才调高。仓库工作区一多，`WorkspaceStore.init` 先建的 Git 监视器把句柄用完，`AgentBridge` 的 socket 建不出来（EMFILE）。窗格照样拿到 `$GLINT_AGENT_SOCK`，hook 脚本见 socket 不存在就静默退出，侧栏所有工作区都没有状态。从终端启动时上限高，复现不了。
+   - `Glint/Git/GitRepositoryWatcher.swift`：`streamFlags` 去掉 `kFSEventStreamCreateFlagWatchRoot`。这个选项给每个被监视路径的每一级上层目录各占一个 fd，实测每个仓库约 20 个。回调不看事件类型，去掉后只少了「仓库目录本身被移走」这一条，由定时刷新 Git 兜底。上游若改监视器，不要把 WatchRoot 加回来。
+   - `WorkspaceStore.init`：`AgentBridge.shared.start()` 放在 `syncGitWatchers()` 之前。
+   - `Glint/Agent/AgentBridge.swift`：`start()` 先定下路径（按 pid 区分），绑定失败每 3 秒重试同一路径，最多 20 次，已经开着的窗格会自己恢复。`init(runDirectory:retryDelay:maxRetries:makeListeningSocket:)` 和 `stop()` 是给测试用的。
+   - 不在启动时自己调高 `RLIMIT_NOFILE`：Ghostty 会把调高后的值当原始值，所有终端子进程都会继承调高后的上限，改变终端里程序的运行环境。
+   - 测试：`GitRepositoryWatcherTests.testWatcherDoesNotHoldAncestorDirectoryDescriptors`、`AgentHookRoutingTests.testBridgeRetriesSamePathAfterFailedBind` / `testBridgeStopsRetryingAfterLimit`。

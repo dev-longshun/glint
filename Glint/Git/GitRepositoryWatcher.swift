@@ -25,19 +25,25 @@ final class GitRepositoryWatcher {
             Unmanaged<GitRepositoryWatcher>.fromOpaque(info)
                 .takeUnretainedValue().scheduleRefresh()
         }
-        let flags = FSEventStreamCreateFlags(
-            kFSEventStreamCreateFlagFileEvents
-                | kFSEventStreamCreateFlagWatchRoot
-                | kFSEventStreamCreateFlagNoDefer
-        )
         guard let stream = FSEventStreamCreate(
             nil, callback, &context, paths as CFArray,
-            FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 0.5, flags
+            FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 0.5, Self.streamFlags
         ) else { return }
         self.stream = stream
         FSEventStreamSetDispatchQueue(stream, queue)
         FSEventStreamStart(stream)
     }
+
+    /// Fork: no `kFSEventStreamCreateFlagWatchRoot`. It holds an open fd on
+    /// every ancestor of every watched path (~20 per repo under
+    /// ~/Desktop/Program/...), all opened in `WorkspaceStore.init` while a
+    /// launchd-started app is still at the 256-fd soft limit — a dozen repos
+    /// starved the agent bridge's socket (EMFILE) and some FSEvent streams.
+    /// The callback ignores event flags, so the only loss is the event for
+    /// the repo root itself being moved, which the fallback git tick covers.
+    static let streamFlags = FSEventStreamCreateFlags(
+        kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagNoDefer
+    )
 
     deinit {
         // `pendingRefresh` is written from `scheduleRefresh`, which runs on

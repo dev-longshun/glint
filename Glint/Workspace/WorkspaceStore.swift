@@ -2102,6 +2102,11 @@ final class WorkspaceStore: ObservableObject {
         .debounce(for: .milliseconds(500), scheduler: DispatchQueue.main)
         .sink { [weak self] _ in self?.persist() }
 
+        // Boot the CLI-agent IPC channel and route hook events into pane state.
+        // Fork: before the git watchers, so a long workspace list can't use
+        // up the launch-time fd budget ahead of the bridge's socket.
+        AgentBridge.shared.start()
+
         // Repository bindings change rarely, but workspace model updates are
         // frequent. Reconcile by path so ordinary cwd/process updates don't
         // recreate FSEvent streams.
@@ -2275,8 +2280,7 @@ final class WorkspaceStore: ObservableObject {
             }
         })
 
-        // Boot the CLI-agent IPC channel and route hook events into pane state.
-        AgentBridge.shared.start()
+        // (AgentBridge starts earlier, ahead of the git watchers.)
         // Boot the inbound control channel (focus / inject / list) only if the
         // user opted in — see externalControlEnabled / ControlBridge and
         // docs/external-pane-control.md. Toggling it later is live.

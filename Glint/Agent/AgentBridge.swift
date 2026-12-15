@@ -20,7 +20,36 @@ final class AgentBridge {
     private var acceptSource: DispatchSourceRead?
     private let queue = DispatchQueue(label: "glint.agent.bridge", qos: .utility)
 
-    private init() {}
+    // Fork: a failed bind must not leave the bridge dead for the whole run.
+    // Panes get `socketPath` as `$GLINT_AGENT_SOCK` whether or not the bind
+    // worked, and the reporter silently drops events when the socket is
+    // missing — so a launchd-started Glint that hit EMFILE (soft limit 256
+    // before ghostty_init raises it) showed no agent status at all. Retry
+    // the same path until it binds; panes already holding it recover.
+    private let runDirectory: URL
+    private let retryDelay: TimeInterval
+    private let maxRetries: Int
+    private let makeListeningSocket: (String) -> Int32
+    private var retriesLeft = 0
+    private var started = false
+
+    var isListening: Bool { listenFD >= 0 }
+
+    private convenience init() {
+        self.init(runDirectory: FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".glint", isDirectory: true)
+            .appendingPathComponent("run", isDirectory: true))
+    }
+
+    init(runDirectory: URL,
+         retryDelay: TimeInterval = 3,
+         maxRetries: Int = 20,
+         makeListeningSocket: @escaping (String) -> Int32 = AgentBridge.createListeningSocket) {
+        self.runDirectory = runDirectory
+        self.retryDelay = retryDelay
+        self.maxRetries = maxRetries
+        self.makeListeningSocket = makeListeningSocket
+    }
 
     /// Every Glint process owns a distinct path. A shared stable name cannot be
     /// made safe across legacy/test builds: any process that unlinks and rebinds
@@ -89,12 +118,21 @@ final class AgentBridge {
     /// process includes its PID so no other Glint instance can unlink its path.
     /// The path is baked into each pane's `$GLINT_AGENT_SOCK` at creation,
     /// so panes consistently report back to the Glint that launched them.
+    /// Call on the main queue; retries are scheduled there too.
     func start() {
+        guard !started else { return }
+        started = true
+        // Fixed before the first bind attempt: panes bake it into their
+        // environment immediately, and every retry rebinds this same path.
+        socketPath = Self.processSocketPath(in: runDirectory)
+        retriesLeft = maxRetries
+        attemptListen()
+    }
+
+    private func attemptListen() {
         guard listenFD < 0 else { return }
-        let home = FileManager.default.homeDirectoryForCurrentUser
-        let runDir = home
-            .appendingPathComponent(".glint", isDirectory: true)
-            .appendingPathComponent("run", isDirectory: true)
+        let runDir = runDirectory
+        let path = socketPath
         do {
             // 0700 applies to every directory this call creates (including
             // ~/.glint if it doesn't exist yet); pre-existing dirs keep
@@ -104,27 +142,45 @@ final class AgentBridge {
                 withIntermediateDirectories: true,
                 attributes: [.posixPermissions: 0o700]
             )
+            chmod(runDir.path, 0o700)
+
+            // Reap any stale socket from a previous run (the path is
+            // PID-scoped, so it can only be ours or a dead process's).
+            unlink(path)
+
+            let fd = makeListeningSocket(path)
+            if fd >= 0 {
+                listenFD = fd
+                let src = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
+                src.setEventHandler { [weak self] in self?.acceptOne() }
+                src.resume()
+                acceptSource = src
+                NSLog("[glint] agent bridge listening on \(path)")
+                return
+            }
         } catch {
             NSLog("[glint] agent run dir create failed: \(error)")
+        }
+
+        guard retriesLeft > 0 else {
+            NSLog("[glint] agent bridge gave up on \(path); agent status is unavailable until relaunch")
             return
         }
-        chmod(runDir.path, 0o700)
+        retriesLeft -= 1
+        NSLog("[glint] agent bridge retrying in \(retryDelay)s (\(retriesLeft) left)")
+        DispatchQueue.main.asyncAfter(deadline: .now() + retryDelay) { [weak self] in
+            self?.attemptListen()
+        }
+    }
 
-        let path = Self.processSocketPath(in: runDir)
-        socketPath = path
-
-        // Reap any stale socket from a previous run.
-        unlink(path)
-
-        let fd = Self.createListeningSocket(at: path)
-        guard fd >= 0 else { return }
-
-        listenFD = fd
-        let src = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
-        src.setEventHandler { [weak self] in self?.acceptOne() }
-        src.resume()
-        acceptSource = src
-        NSLog("[glint] agent bridge listening on \(path)")
+    /// Test cleanup only — production keeps the bridge for the process lifetime.
+    func stop() {
+        retriesLeft = 0
+        acceptSource?.cancel()
+        acceptSource = nil
+        if listenFD >= 0 { close(listenFD) }
+        listenFD = -1
+        if !socketPath.isEmpty { unlink(socketPath) }
     }
 
     private func acceptOne() {

@@ -203,6 +203,52 @@ final class AgentHookRoutingTests: XCTestCase {
         XCTAssertNotEqual(descriptorFlags & FD_CLOEXEC, 0)
     }
 
+    /// Regression: a bind that fails at launch (EMFILE under launchd's
+    /// 256-fd soft limit) must not leave the bridge dead — panes already
+    /// carry the path, so the bridge keeps retrying that same path.
+    func testBridgeRetriesSamePathAfterFailedBind() throws {
+        let root = URL(fileURLWithPath: "/tmp/gb-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        var attempts: [String] = []
+        let bridge = AgentBridge(runDirectory: root, retryDelay: 0.05, maxRetries: 5) { path in
+            attempts.append(path)
+            if attempts.count < 3 { errno = EMFILE; return -1 }
+            return AgentBridge.createListeningSocket(at: path)
+        }
+        defer { bridge.stop() }
+
+        bridge.start()
+        let advertised = bridge.socketPath
+        XCTAssertFalse(advertised.isEmpty, "path is published before the first bind succeeds")
+        XCTAssertFalse(bridge.isListening)
+
+        let deadline = Date().addingTimeInterval(3)
+        while !bridge.isListening && Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        }
+        XCTAssertTrue(bridge.isListening)
+        XCTAssertEqual(attempts.count, 3)
+        XCTAssertEqual(Set(attempts), [advertised])
+        let client = try connectUnixSocket(at: advertised)
+        close(client)
+    }
+
+    func testBridgeStopsRetryingAfterLimit() throws {
+        let root = URL(fileURLWithPath: "/tmp/gb-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        var attempts = 0
+        let bridge = AgentBridge(runDirectory: root, retryDelay: 0.01, maxRetries: 2) { _ in
+            attempts += 1
+            return -1
+        }
+        bridge.start()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        XCTAssertFalse(bridge.isListening)
+        XCTAssertEqual(attempts, 3, "one initial attempt plus maxRetries")
+    }
+
     func testEachBridgeUsesProcessScopedSocketPath() throws {
         let root = URL(fileURLWithPath: "/tmp/gb-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
