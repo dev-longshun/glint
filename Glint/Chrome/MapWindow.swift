@@ -105,13 +105,14 @@ struct MapView: View {
     /// on, accept, review. Finished work is only a number at the end.
     private func tally(_ tree: MapTree) -> some View {
         let all = (tree.areas.flatMap { $0.features.flatMap(\.todos) } + tree.unsorted).flatMap(\.flattened)
-        var ready = 0, waiting = 0, doing = 0, reported = 0, review = 0, done = 0
+        var ready = 0, waiting = 0, doing = 0, reported = 0, verifying = 0, review = 0, done = 0
         for todo in all {
             switch tree.phase(of: todo.item) {
             case .ready: ready += 1
             case .waiting: waiting += 1
             case .doing: doing += 1
             case .reported: reported += 1
+            case .verifying: verifying += 1
             case .review: review += 1
             case .done: done += 1
             case .parked, .dropped: break
@@ -121,7 +122,8 @@ struct MapView: View {
             if ready > 0 { (Text("Ready") + Text(verbatim: " \(ready)")).foregroundStyle(TUIStyle.link) }
             if waiting > 0 { (Text("Waiting on a Step") + Text(verbatim: " \(waiting)")).foregroundStyle(TUIStyle.dim) }
             if doing > 0 { (Text("In Progress") + Text(verbatim: " \(doing)")).foregroundStyle(TUIStyle.ansi(11)) }
-            if reported > 0 { (Text("To Accept") + Text(verbatim: " \(reported)")).foregroundStyle(TUIStyle.ansi(11)) }
+            if reported > 0 { (Text("Agent Says Done") + Text(verbatim: " \(reported)")).foregroundStyle(TUIStyle.ansi(11)) }
+            if verifying > 0 { (Text("To Accept") + Text(verbatim: " \(verifying)")).foregroundStyle(BacklogStyle.color(.verifying)) }
             if review > 0 { (Text("Needs Review") + Text(verbatim: " \(review)")).foregroundStyle(TUIStyle.ansi(13)) }
             (Text("Done") + Text(verbatim: " \(done)")).foregroundStyle(TUIStyle.dimmer)
         }
@@ -339,7 +341,7 @@ private struct MapTodoCard: View {
             TUIButton("Review Prompt", primary: true) { openPrompt(.review) }
         case .ready, .waiting:
             startButtons
-        case .doing, .reported:
+        case .doing, .reported, .verifying:
             BacklogProgressButtons(item: item, perform: act)
             if phase == .doing, workspace == nil {
                 startButtons

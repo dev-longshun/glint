@@ -17,6 +17,8 @@ struct BacklogPanel: View {
     @StateObject private var drag = BacklogDragState()
     @State private var expanded: Set<String> = []
     @State private var collapsedLanes: Set<BacklogLane> = []
+    /// Fork: which page the inbox area shows (计划中 │ 待验收 │ 搁置).
+    @AppStorage(BacklogInboxView.storageKey) private var inboxViewRaw = BacklogInboxView.planned.rawValue
     @AppStorage(SidePanel.inboxShareKey) private var inboxShare = SidePanel.defaultInboxShare
     @AppStorage(SidePanel.topRowShareKey) private var topRowShare = SidePanel.defaultTopRowShare
     /// Heights when a divider drag began; the drag offsets from these.
@@ -177,18 +179,23 @@ struct BacklogPanel: View {
         }
     }
 
+    private var inboxView: BacklogInboxView { BacklogInboxView(rawValue: inboxViewRaw) ?? .planned }
+
     private func lane(_ lane: BacklogLane, height: BacklogLaneView.Height) -> some View {
-        BacklogLaneView(
+        let page = inboxView
+        return BacklogLaneView(
             lane: lane,
-            items: BacklogBoard.lane(lane.quadrant, in: backlog.items),
+            items: lane == .inbox ? BacklogBoard.shelf(page, in: backlog.items)
+                                  : BacklogBoard.lane(lane.quadrant, in: backlog.items),
             height: height,
             collapsed: height == .natural && collapsedLanes.contains(lane),
             toggleCollapsed: height == .natural ? { toggleCollapsed(lane) } : nil,
-            emptyHint: lane == .inbox
-                ? (backlog.items.isEmpty
-                    ? "Tell the Assistant what you want done; it writes the to-do here for you to review."
-                    : "New to-dos land here. Drag one into a quadrant; drop it back here to take it out. Right-click to park or drop.")
-                : nil,
+            emptyHint: lane == .inbox ? inboxEmptyHint(page) : nil,
+            inboxView: page,
+            inboxCounts: lane == .inbox
+                ? Dictionary(uniqueKeysWithValues: BacklogInboxView.allCases.map { ($0, BacklogBoard.shelf($0, in: backlog.items).count) })
+                : [:],
+            selectInboxView: { inboxViewRaw = $0.rawValue },
             onMap: lane == .inbox ? backlog.onlyOnMap.count : 0,
             openMap: { MapWindowController.shared.present(store: store) },
             expanded: expanded,
@@ -199,6 +206,19 @@ struct BacklogPanel: View {
                 DispatchQueue.main.async { BacklogActions.place(id, in: lane.quadrant, before: before, store: store) }
             }
         )
+    }
+
+    private func inboxEmptyHint(_ page: BacklogInboxView) -> LocalizedStringKey {
+        switch page {
+        case .planned:
+            return backlog.items.isEmpty
+                ? "Tell the Assistant what you want done; it writes the to-do here for you to review."
+                : "New to-dos land here. Drag one into a quadrant; drop it back here to take it out. Right-click to park or drop."
+        case .verifying:
+            return "Work that's done but still has to be deployed and checked. Its workspace stays open and it doesn't count as in progress. Click [To Accept] on a to-do in progress to move it here."
+        case .parked:
+            return "Parked to-dos. Right-click one to unpark or drop it, or drag it into a quadrant."
+        }
     }
 
     private func toggleCollapsed(_ lane: BacklogLane) {
@@ -276,7 +296,7 @@ struct BacklogRow: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 metaLine
-                if item.status == .doing { workspaceLine }
+                if item.status.holdsWorkspace { workspaceLine }
                 if expanded {
                     if item.status != .review { promptPreview }
                     HStack(spacing: 6) {
@@ -304,15 +324,7 @@ struct BacklogRow: View {
             if item.status == .review { BacklogReviewState.shared.open(item, mode: .review) }
             else { toggleExpanded() }
         }
-        .draggable(item.id) {
-            Text(verbatim: "\(BacklogStyle.glyph(item.status)) \(item.title)")
-                .font(tui.font)
-                .foregroundStyle(TUIStyle.fg)
-                .lineLimit(1)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(Theme.bgPane)
-        }
+        .modifier(BacklogCardDrag(item: item, font: tui.font))
         .contextMenu { menu }
     }
 
@@ -341,15 +353,28 @@ struct BacklogRow: View {
     private var meta: Text? {
         var parts: [Text] = []
         if let project = item.projectName { parts.append(Text(verbatim: project)) }
-        if item.reported != nil { parts.append(Text("To Accept")) }
+        if item.reported != nil { parts.append(Text("Agent Says Done")) }
         else if let after = backlog.waitingFor(item) { parts.append(Text("After #\(after)")) }
-        if let age = ageText { parts.append(Text(age)) }
+        if item.status == .verifying, let waiting = waitingText { parts.append(waiting) }
+        else if let age = ageText { parts.append(Text(age)) }
         if !item.images.isEmpty { parts.append(Text("\(item.images.count) images")) }
         guard let first = parts.first else { return nil }
         let dot = Text(verbatim: " · ").foregroundColor(TUIStyle.dimmer)
         return parts.dropFirst().reduce(first.foregroundColor(TUIStyle.dim)) {
             $0 + dot + $1.foregroundColor(TUIStyle.dim)
         }
+    }
+
+    /// 待验收 for how long. Turns yellow after a day so it isn't forgotten
+    /// (the color is set here, so `meta`'s dim doesn't override it).
+    private var waitingText: Text? {
+        guard let since = BacklogStore.parseStamp(item.verifying)?.date else { return nil }
+        let minutes = max(0, Int(Date().timeIntervalSince(since) / 60))
+        let text: Text
+        if minutes < 60 { text = Text("Waiting \(minutes)m") }
+        else if minutes < 24 * 60 { text = Text("Waiting \(minutes / 60)h") }
+        else { text = Text("Waiting \(minutes / (24 * 60))d") }
+        return minutes >= 24 * 60 ? text.foregroundColor(TUIStyle.warn) : text
     }
 
     private var ageText: LocalizedStringKey? {
@@ -408,7 +433,7 @@ struct BacklogRow: View {
             }
         } else if item.status == .parked {
             TUIButton("Unpark", primary: true) { BacklogActions.requestUnpark(item, store: store) }
-        } else if item.status == .doing || item.reported != nil {
+        } else if item.status.holdsWorkspace || item.reported != nil {
             BacklogProgressButtons(item: item) { action in action(backlog, item) }
             if workspace == nil, item.status == .doing, item.reported == nil {
                 StartKindButtons(primary: StartKind.primary(for: item)) { kind, models in
@@ -422,8 +447,9 @@ struct BacklogRow: View {
         }
     }
 
-    /// In a quadrant (parked cards show in the inbox whatever their file says).
-    private var inQuadrant: Bool { item.quadrant != nil && item.status != .parked }
+    /// In a quadrant (parked and 待验收 cards show in the inbox area whatever
+    /// their file says).
+    private var inQuadrant: Bool { item.quadrant != nil && item.status.isOnBoard }
 
     @ViewBuilder
     private var menu: some View {
@@ -442,9 +468,11 @@ struct BacklogRow: View {
             Button("Pair Start") { BacklogActions.requestStart(item, store: store, kind: .pair) }
         }
         Divider()
-        Menu("Move to Quadrant") {
-            ForEach(BacklogQuadrant.allCases.filter { !inQuadrant || $0 != item.quadrant }, id: \.self) { quadrant in
-                Button(BacklogStyle.title(quadrant)) { BacklogActions.place(item.id, in: quadrant, before: nil, store: store) }
+        if item.status != .verifying {
+            Menu("Move to Quadrant") {
+                ForEach(BacklogQuadrant.allCases.filter { !inQuadrant || $0 != item.quadrant }, id: \.self) { quadrant in
+                    Button(BacklogStyle.title(quadrant)) { BacklogActions.place(item.id, in: quadrant, before: nil, store: store) }
+                }
             }
         }
         if item.canRemoveFromInbox {
@@ -466,15 +494,21 @@ struct BacklogProgressButtons: View {
     var body: some View {
         HStack(spacing: 6) {
             let workspace = BacklogActions.workspace(for: item, in: store)
+            if item.status == .verifying {
+                TUIButton("Found a Problem") { perform { BacklogActions.requestSendBack($1, backlog: $0) } }
+                    .help(Text("Back to In Progress, in the quadrant it came from."))
+            }
             if let workspace {
                 TUIButton("Go to Workspace", primary: true) { store.revealWorkspaceInMainWindow(workspace.id) }
+            }
+            // Park moved to the right-click menu to make room for this one.
+            if item.status == .doing {
+                TUIButton("To Accept") { perform { BacklogActions.requestVerify($1, backlog: $0) } }
+                    .help(Text("The work is done; check it once it's deployed. Frees an in-progress slot, and the workspace stays open."))
             }
             TUIButton("Done") { perform { $0.markDone($1) } }
             if workspace != nil {
                 TUIButton("Done and Close") { perform { $0.markDoneAndCloseWorkspace($1, in: store) } }
-            }
-            if item.status == .doing {
-                TUIButton("Park") { perform { BacklogActions.requestPark($1, backlog: $0, store: store) } }
             }
         }
         .lineLimit(1)
@@ -492,13 +526,17 @@ struct BacklogStatusMenu: View {
             Button("Send Back") { perform { $0.setStatus($1, $1.status) } }
         }
         if item.status == .doing {
+            Button("To Accept") { perform { BacklogActions.requestVerify($1, backlog: $0) } }
             Button("Back to To Do") { perform { $0.setStatus($1, .todo) } }
-            if let workspace = BacklogActions.workspace(for: item, in: store) {
-                Button("Go to Workspace") { store.revealWorkspaceInMainWindow(workspace.id) }
-                Button("Done and Close") { perform { $0.markDoneAndCloseWorkspace($1, in: store) } }
-            }
         }
-        if item.status == .todo || item.status == .doing {
+        if item.status == .verifying {
+            Button("Found a Problem") { perform { BacklogActions.requestSendBack($1, backlog: $0) } }
+        }
+        if item.status.holdsWorkspace, let workspace = BacklogActions.workspace(for: item, in: store) {
+            Button("Go to Workspace") { store.revealWorkspaceInMainWindow(workspace.id) }
+            Button("Done and Close") { perform { $0.markDoneAndCloseWorkspace($1, in: store) } }
+        }
+        if item.status == .todo || item.status.holdsWorkspace {
             Button("Done") { perform { $0.markDone($1) } }
         }
         if item.status == .parked {
@@ -506,7 +544,7 @@ struct BacklogStatusMenu: View {
         } else if !item.status.isClosed {
             Button("Park") { perform { BacklogActions.requestPark($1, backlog: $0, store: store) } }
         }
-        if !item.status.isClosed, item.status != .doing {
+        if !item.status.isClosed, !item.status.holdsWorkspace {
             Button("Drop") { perform { $0.drop($1, in: store) } }
             Button(item.isPair ? "Unmark Deterministic" : "Mark Deterministic") {
                 perform { $0.setPair($1, !$1.isPair) }
@@ -661,6 +699,29 @@ struct TUICopyButton: View {
     }
 }
 
+/// Cards drag between lanes, except 待验收 ones: they only go back to the
+/// board through 「有问题，退回」.
+private struct BacklogCardDrag: ViewModifier {
+    let item: BacklogItem
+    let font: Font
+
+    func body(content: Content) -> some View {
+        if item.status == .verifying {
+            content
+        } else {
+            content.draggable(item.id) {
+                Text(verbatim: "\(BacklogStyle.glyph(item.status)) \(item.title)")
+                    .font(font)
+                    .foregroundStyle(TUIStyle.fg)
+                    .lineLimit(1)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(Theme.bgPane)
+            }
+        }
+    }
+}
+
 struct TUIRule: View {
     var body: some View {
         Rectangle().fill(TUIStyle.dimmer).frame(height: 1).opacity(0.6)
@@ -678,6 +739,7 @@ enum BacklogStyle {
         switch status {
         case .review: return "Needs Review"
         case .doing: return "In Progress"
+        case .verifying: return "To Accept"
         case .todo: return "To Do"
         case .parked: return "Parked"
         case .done: return "Done"
@@ -717,6 +779,7 @@ enum BacklogStyle {
         switch status {
         case .review: return "◆"
         case .doing: return "●"
+        case .verifying: return "◎"
         case .todo: return "○"
         case .parked: return "◌"
         case .done: return "✓"
@@ -728,6 +791,7 @@ enum BacklogStyle {
         switch status {
         case .review: return TUIStyle.ansi(13)
         case .doing: return TUIStyle.ansi(10)
+        case .verifying: return TUIStyle.ansi(12)
         case .todo: return TUIStyle.fg
         case .parked, .done, .dropped: return TUIStyle.dim
         }
@@ -739,8 +803,32 @@ enum BacklogStyle {
 @MainActor
 enum BacklogActions {
     static func workspace(for item: BacklogItem, in store: WorkspaceStore) -> Workspace? {
-        guard item.status == .doing, let id = item.workspace else { return nil }
+        guard item.status.holdsWorkspace, let id = item.workspace else { return nil }
         return store.workspaces.first { $0.id == id && !$0.archived }
+    }
+
+    /// 进行中 → 待验收: the workspace stays, the in-progress slot frees up.
+    static func requestVerify(_ item: BacklogItem, backlog: BacklogStore) {
+        backlog.reloadIfChanged()
+        guard let fresh = backlog.item(id: item.id), fresh.status == .doing,
+              backlog.setStatus(fresh, .verifying) else {
+            showNotice(String(localized: "Couldn't move this to-do to To Accept."))
+            return
+        }
+        ProjectMapStore.shared.reloadIfChanged()
+    }
+
+    /// 待验收 → 进行中, back in the quadrant it came from. Warns first when
+    /// that goes past the in-progress limit.
+    static func requestSendBack(_ item: BacklogItem, backlog: BacklogStore) {
+        backlog.reloadIfChanged()
+        guard let fresh = backlog.item(id: item.id), fresh.status == .verifying else { return }
+        guard confirmCapacity(proceedTitle: String(localized: "Send Back Anyway")) else { return }
+        guard backlog.setStatus(fresh, .doing) else {
+            showNotice(String(localized: "Couldn't send this to-do back to In Progress."))
+            return
+        }
+        ProjectMapStore.shared.reloadIfChanged()
     }
 
     static func requestPark(_ item: BacklogItem, backlog: BacklogStore, store: WorkspaceStore) {

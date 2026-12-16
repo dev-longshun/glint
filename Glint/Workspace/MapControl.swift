@@ -192,7 +192,7 @@ struct MapControl {
             if case .waiting = phase { key = "等前一步" } else { key = phase.label }
             counts[key, default: 0] += 1
         }
-        let order = ["可开工", "等前一步", "待审核", "进行中", "待验收", "搁置", "完成", "放弃"]
+        let order = ["可开工", "等前一步", "待审核", "进行中", "Agent 说做完", "待验收", "搁置", "完成", "放弃"]
         let parts = order.compactMap { key in counts[key].map { "\(key) \($0)" } }
         return parts.isEmpty ? "还没有" : parts.joined(separator: " · ")
     }
@@ -471,9 +471,9 @@ struct MapControl {
             return try BacklogDocument.setField(text, "reported", stamp)
         }
         if item.isPair, item.status == .doing {
-            return "#\(number) 的阶段小结已写入（待验收）。你是双终端的负责人的话：验收标准都过了、已经提交，重写下一阶段的提示词后 glint todo done \(number)；要交给用户的，到这里停下。"
+            return "#\(number) 的阶段小结已写入（Agent 说做完）。你是双终端的负责人的话：验收标准都过了、已经提交，重写下一阶段的提示词后 glint todo done \(number)；要交给用户的，到这里停下。"
         }
-        return "#\(number) 已标为待验收，阶段小结已写入。提醒用户：在 Glint 里验收后点「完成」，下一阶段才会变成可开工。"
+        return "#\(number) 的阶段小结已写入，面板会显示「Agent 说做完」。提醒用户：在 Glint 里验收后点「完成」，下一阶段才会变成可开工。"
     }
 
     /// The 验收标准 section: how the reviewer of a pair start will judge

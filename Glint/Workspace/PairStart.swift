@@ -88,7 +88,7 @@ enum PairStart {
            c. \(nextStage)用 glint todo prompt 编号 --file - 按实际情况重写它的交接提示词（真实的代码结构、踩过的坑、做成了什么）。
            d. glint todo done \(number) 标完成。下一阶段只会变成「可开工」，不要替用户开工。
            e. 在这里用两三句话说做成了什么、提交了什么，然后停下，等用户在这里追加要求。
-        7. 交给用户：来回三轮还不合格，或者碰到要用户拿主意的事（方案取舍、范围变化、删数据、花钱、要推送或部署），不要提交、不要标完成：用 glint todo report \(number) 写清做到哪、卡在哪、要用户定什么（待办会显示「待验收」），在这里说明后停下。
+        7. 交给用户：来回三轮还不合格，或者碰到要用户拿主意的事（方案取舍、范围变化、删数据、花钱、要推送或部署），不要提交、不要标完成：用 glint todo report \(number) 写清做到哪、卡在哪、要用户定什么（待办会显示「Agent 说做完」），在这里说明后停下。
 
         用户在这里追加要求（追问、调研、改动，标完成之后也一样）：只要这个工作区还开着，任务就没结束。照上面的流程交给 Codex：glint pair run \(number) --file - 接着同一个会话，你只定标准、验收；有改动就按 6a 提交，然后 glint todo report \(number) 补一段小结（已标完成的这条也能用，会追加在原小结后面，状态不变）。不新建待办，不让用户重新开工。
 
@@ -239,14 +239,14 @@ final class PairRegistry {
     }
 
     nonisolated static func scanOpen(_ directory: URL) -> [UUID: Int] {
-        workspaces(in: directory, status: .doing)
+        workspaces(in: directory, statuses: [.doing, .verifying])
     }
 
     nonisolated static func scanDone(_ folder: URL) -> [UUID: Int] {
-        workspaces(in: folder, status: .done)
+        workspaces(in: folder, statuses: [.done])
     }
 
-    private nonisolated static func workspaces(in folder: URL, status: BacklogStatus) -> [UUID: Int] {
+    private nonisolated static func workspaces(in folder: URL, statuses: Set<BacklogStatus>) -> [UUID: Int] {
         let urls = (try? FileManager.default.contentsOfDirectory(
             at: folder, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
         var out: [UUID: Int] = [:]
@@ -254,7 +254,7 @@ final class PairRegistry {
             guard let text = try? String(contentsOf: url, encoding: .utf8),
                   text.contains("mode:") else { continue }
             let item = BacklogDocument.item(url: url, text: text)
-            if item.problem == nil, item.isPair, item.status == status, let ws = item.workspace {
+            if item.problem == nil, item.isPair, statuses.contains(item.status), let ws = item.workspace {
                 out[ws] = item.number
             }
         }

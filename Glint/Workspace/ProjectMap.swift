@@ -204,7 +204,7 @@ enum MapStatus: Equatable {
     init(_ status: BacklogStatus) {
         switch status {
         case .done: self = .done
-        case .doing: self = .doing
+        case .doing, .verifying: self = .doing
         case .dropped: self = .dropped
         case .review, .todo, .parked: self = .open
         }
@@ -214,9 +214,11 @@ enum MapStatus: Equatable {
 /// Where a to-do stands for planning: what can happen to it next.
 enum MapPhase: Equatable {
     case done, dropped
-    /// The agent says it is finished; the user hasn't accepted it yet.
+    /// The agent says it is finished; the user hasn't looked yet.
     case reported
     case doing
+    /// Fork: done in its workspace, the user checks it once it's deployed.
+    case verifying
     /// Waiting for the user to approve the prompt.
     case review
     case parked
@@ -230,6 +232,7 @@ enum MapPhase: Equatable {
         case .done: self = .done
         case .dropped: self = .dropped
         case .doing: self = item.reported == nil ? .doing : .reported
+        case .verifying: self = .verifying
         case .review: self = .review
         case .parked: self = .parked
         case .todo:
@@ -248,8 +251,9 @@ enum MapPhase: Equatable {
         switch self {
         case .done: return "完成"
         case .dropped: return "放弃"
-        case .reported: return "待验收"
+        case .reported: return "Agent 说做完"
         case .doing: return "进行中"
+        case .verifying: return "待验收"
         case .review: return "待审核"
         case .parked: return "搁置"
         case .ready: return "可开工"

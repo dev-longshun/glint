@@ -87,7 +87,8 @@ enum MapRenderer {
     static func label(_ phase: MapPhase) -> String? {
         switch phase {
         case .done, .dropped, .doing: return nil
-        case .reported: return String(localized: "To Accept")
+        case .reported: return String(localized: "Agent Says Done")
+        case .verifying: return String(localized: "To Accept")
         case .review: return String(localized: "Needs Review")
         case .parked: return String(localized: "Parked")
         case .ready: return String(localized: "Ready")
@@ -373,7 +374,7 @@ enum MapRenderer {
             let tint: NSColor
             switch phase {
             case .review: tint = p.review
-            case .reported: tint = p.doing
+            case .reported, .verifying: tint = p.doing
             case .ready: tint = p.link
             default: tint = p.dim
             }

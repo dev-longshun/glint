@@ -200,7 +200,7 @@ final class MapControlTests: XCTestCase {
         try set(32, "status", "进行中")
         XCTAssertEqual(try phase(32), .doing)
         let reply = try control.report(32, "做成了拼写页\n代码在 src/drill/spell.tsx")
-        XCTAssertTrue(reply.contains("待验收"), reply)
+        XCTAssertTrue(reply.contains("Agent 说做完"), reply)
         XCTAssertEqual(try phase(32), .reported)
         XCTAssertEqual(try item(32).status, .doing, "only the user closes a to-do")
         XCTAssertEqual(try item(32).summary, "做成了拼写页\n代码在 src/drill/spell.tsx")

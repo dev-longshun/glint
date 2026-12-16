@@ -109,6 +109,11 @@ struct BacklogLaneView: View {
     /// Non-nil makes the header a collapse toggle (narrow layout).
     var toggleCollapsed: (() -> Void)?
     var emptyHint: LocalizedStringKey?
+    /// Inbox only (fork): the page shown, each page's count, and switching
+    /// pages. Only 计划中 takes drops; the other two are status shelves.
+    var inboxView: BacklogInboxView = .planned
+    var inboxCounts: [BacklogInboxView: Int] = [:]
+    var selectInboxView: ((BacklogInboxView) -> Void)?
     /// Inbox only: stages planned on the project map, not in the panel yet.
     var onMap = 0
     var openMap: (() -> Void)?
@@ -122,6 +127,7 @@ struct BacklogLaneView: View {
 
     private var space: String { "backlog-lane-\(lane.key)" }
     private var targeted: Bool { drag.lane == lane }
+    private var acceptsDrops: Bool { lane != .inbox || inboxView == .planned }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -136,7 +142,7 @@ struct BacklogLaneView: View {
         .onPreferenceChange(LaneRowFramesKey.self) { frames = $0 }
         .contentShape(Rectangle())
         .onDrop(of: [.plainText], delegate: LaneDropDelegate(
-            lane: lane, ids: items.map(\.id), frames: frames, drag: drag, perform: onDrop))
+            lane: lane, ids: items.map(\.id), frames: frames, drag: drag, enabled: acceptsDrops, perform: onDrop))
     }
 
     private var header: some View {
@@ -146,9 +152,11 @@ struct BacklogLaneView: View {
             }
             switch lane {
             case .inbox:
-                Text("Inbox").font(tui.bold)
-                Text(verbatim: "\(items.count)").foregroundStyle(TUIStyle.dim)
-                Text("not in a quadrant").foregroundStyle(TUIStyle.dimmer).lineLimit(1)
+                inboxTab(.planned, "Up Next")
+                Text(verbatim: "│").foregroundStyle(TUIStyle.dimmer)
+                inboxTab(.verifying, "To Accept")
+                Text(verbatim: "│").foregroundStyle(TUIStyle.dimmer)
+                inboxTab(.parked, "Parked")
                 Spacer(minLength: 0)
                 if onMap > 0, let openMap {
                     TUIButton("\(onMap) on the map", action: openMap)
@@ -167,6 +175,23 @@ struct BacklogLaneView: View {
         .padding(.bottom, 4)
         .contentShape(Rectangle())
         .onTapGesture { toggleCollapsed?() }
+    }
+
+    /// `计划中 9`, bold when shown. Same look as the panel's page tabs.
+    private func inboxTab(_ page: BacklogInboxView, _ title: LocalizedStringKey) -> some View {
+        let active = inboxView == page
+        return Button { selectInboxView?(page) } label: {
+            HStack(spacing: 4) {
+                Text(title)
+                    .font(active ? tui.bold : tui.font)
+                    .foregroundStyle(active ? TUIStyle.fg : TUIStyle.dim)
+                Text(verbatim: "\(inboxCounts[page] ?? 0)").foregroundStyle(TUIStyle.dim)
+            }
+            .lineLimit(1)
+            .fixedSize()
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     private var rows: some View {
@@ -243,6 +268,8 @@ private struct LaneDropDelegate: DropDelegate {
     let ids: [String]
     let frames: [String: CGRect]
     let drag: BacklogDragState
+    /// False on the inbox's 待验收 / 搁置 pages: nothing lands there by dragging.
+    let enabled: Bool
     let perform: (String, String?) -> Void
 
     private func index(at y: CGFloat) -> Int {
@@ -253,7 +280,7 @@ private struct LaneDropDelegate: DropDelegate {
     }
 
     func validateDrop(info: DropInfo) -> Bool {
-        info.hasItemsConforming(to: [.plainText])
+        enabled && info.hasItemsConforming(to: [.plainText])
     }
 
     func dropEntered(info: DropInfo) {

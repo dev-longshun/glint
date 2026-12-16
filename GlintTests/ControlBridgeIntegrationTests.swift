@@ -157,7 +157,7 @@ final class ControlBridgeIntegrationTests: XCTestCase {
 
         let reported = try await cli(prefix + ["todo", "report", "#1", "--file", promptFile.path])
         XCTAssertEqual(reported.status, 0, reported.error)
-        XCTAssertTrue(reported.output.contains("待验收"), reported.output)
+        XCTAssertTrue(reported.output.contains("Agent 说做完"), reported.output)
 
         let typo = try await cli(prefix + ["todo", "add", "--title", "x", "--cwd", repo.path,
                                            "--node", "词汇/没有", "--file", promptFile.path])

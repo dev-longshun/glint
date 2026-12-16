@@ -754,8 +754,82 @@ final class BacklogTests: XCTestCase {
         ]
         XCTAssertEqual(BacklogBoard.lane(.urgentImportant, in: items).map(\.title), ["b", "a", "c", "d"],
                        "parked leaves the quadrant; unranked go last")
-        XCTAssertEqual(BacklogBoard.lane(nil, in: items).map(\.title), ["h", "g", "e"],
-                       "inbox goes by number, parked at the bottom")
+        XCTAssertEqual(BacklogBoard.lane(nil, in: items).map(\.title), ["h", "g"],
+                       "inbox goes by number; parked ones are on their own page")
+    }
+
+    func testInboxPagesSplitPlannedToAcceptAndParked() {
+        var waitingLong = card("v1", .verifying, .urgentImportant, rank: 10, number: 5)
+        waitingLong.verifying = "2026-12-10 09:00"
+        var waitingShort = card("v2", .verifying, nil, number: 3)
+        waitingShort.verifying = "2026-12-14 18:00"
+        var onMapOnly = card("m", .verifying, nil, number: 1)
+        onMapOnly.node = "板块/功能"
+        onMapOnly.verifying = "2026-12-01 08:00"
+        let items = [
+            card("a", .todo, nil, number: 4),
+            card("b", .doing, .urgentImportant, rank: 20, number: 6),
+            card("p", .parked, .important, number: 2),
+            waitingShort, waitingLong, onMapOnly,
+        ]
+        XCTAssertEqual(BacklogBoard.shelf(.planned, in: items).map(\.title), ["a"])
+        XCTAssertEqual(BacklogBoard.shelf(.parked, in: items).map(\.title), ["p"])
+        XCTAssertEqual(BacklogBoard.shelf(.verifying, in: items).map(\.title), ["m", "v1", "v2"],
+                       "longest waiting first; a map stage waiting to be accepted still shows")
+        XCTAssertEqual(BacklogBoard.lane(.urgentImportant, in: items).map(\.title), ["b"],
+                       "待验收 leaves its quadrant while keeping the field")
+        XCTAssertEqual(BacklogCapacity(items).doing, 1, "待验收 doesn't take an in-progress slot")
+    }
+
+    func testToAcceptKeepsTheWorkspaceAndSendingBackRestoresInProgress() throws {
+        let dir = try directory()
+        let workspace = UUID()
+        let doing = sample
+            .replacingOccurrences(of: "status: 待审核        # 待审核 / 待办 / 进行中 / 搁置", with: "status: 进行中")
+            .replacingOccurrences(of: "started:              # 开工日期", with: "started: 2026-12-14 10:00")
+            .replacingOccurrences(of: "workspace:", with: "workspace: \(workspace.uuidString)\nquadrant: 重要且紧急\nrank: 10\nreported: 2026-12-15 09:00")
+        let url = dir.appendingPathComponent("007-a.md")
+        try Data(doing.utf8).write(to: url)
+        let backlog = BacklogStore(directory: dir)
+        backlog.reload()
+        let now = try XCTUnwrap(BacklogStore.parseStamp("2026-12-15 11:30")?.date)
+
+        XCTAssertTrue(backlog.setStatus(try XCTUnwrap(backlog.item(id: "007-a.md")), .verifying, now: now))
+        var item = try XCTUnwrap(backlog.item(id: "007-a.md"))
+        XCTAssertEqual(item.status, .verifying)
+        XCTAssertEqual(item.workspace, workspace, "the terminal stays linked")
+        XCTAssertEqual(item.started, "2026-12-14 10:00")
+        XCTAssertEqual(item.verifying, "2026-12-15 11:30")
+        XCTAssertEqual(item.quadrant, .urgentImportant, "kept for the way back")
+        XCTAssertNil(item.reported, "the agent's report is dealt with")
+        XCTAssertEqual(backlog.capacity.doing, 0)
+        XCTAssertFalse(backlog.place(item.id, in: .important, before: nil), "can't be dragged onto the board")
+
+        XCTAssertTrue(backlog.setStatus(item, .doing))
+        item = try XCTUnwrap(backlog.item(id: "007-a.md"))
+        XCTAssertEqual(item.status, .doing)
+        XCTAssertEqual(item.workspace, workspace)
+        XCTAssertNil(item.verifying)
+        XCTAssertEqual(BacklogBoard.lane(.urgentImportant, in: backlog.items).map(\.id), ["007-a.md"])
+
+        XCTAssertTrue(backlog.setStatus(item, .verifying, now: now))
+        item = try XCTUnwrap(backlog.item(id: "007-a.md"))
+        XCTAssertTrue(backlog.setStatus(item, .todo))
+        item = try XCTUnwrap(backlog.item(id: "007-a.md"))
+        XCTAssertNil(item.workspace, "leaving both 进行中 and 待验收 lets the workspace go")
+        XCTAssertNil(item.verifying)
+        let text = try String(contentsOf: url, encoding: .utf8)
+        XCTAssertTrue(text.contains("extra: keep me"))
+    }
+
+    func testMapShowsToAcceptApartFromTheAgentReport() {
+        var verifying = card("v", .verifying, number: 3)
+        verifying.verifying = "2026-12-15 10:00"
+        var reported = card("r", .doing, number: 4)
+        reported.reported = "2026-12-15 10:00"
+        XCTAssertEqual(MapPhase(verifying, statuses: [:]).label, "待验收")
+        XCTAssertEqual(MapPhase(reported, statuses: [:]).label, "Agent 说做完")
+        XCTAssertEqual(MapStatus(.verifying), .doing, "not finished: the next stage keeps waiting")
     }
 
     func testPlacementsRenumberTheLaneAndReturnOnlyWhatChanged() {

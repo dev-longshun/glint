@@ -10190,28 +10190,6 @@
         }
       }
     },
-    "Inbox": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "收件箱"
-          }
-        }
-      }
-    },
-    "not in a quadrant": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "还没分象限"
-          }
-        }
-      }
-    },
     "Drop here": {
       "extractionState": "manual",
       "localizations": {
@@ -12179,6 +12157,160 @@
           "stringUnit": {
             "state": "translated",
             "value": "不用"
+          }
+        }
+      }
+    },
+    "Up Next": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "计划中"
+          }
+        }
+      }
+    },
+    "Agent Says Done": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent 说做完"
+          }
+        }
+      }
+    },
+    "Found a Problem": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有问题，退回"
+          }
+        }
+      }
+    },
+    "Back to In Progress, in the quadrant it came from.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "退回进行中，回到原来的象限。"
+          }
+        }
+      }
+    },
+    "The work is done; check it once it's deployed. Frees an in-progress slot, and the workspace stays open.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "活干完了，等部署后再验收。会空出一个进行中的名额，工作区保持打开。"
+          }
+        }
+      }
+    },
+    "Waiting %lldm": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已等 %lld 分钟"
+          }
+        }
+      }
+    },
+    "Waiting %lldh": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已等 %lld 小时"
+          }
+        }
+      }
+    },
+    "Waiting %lldd": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已等 %lld 天"
+          }
+        }
+      }
+    },
+    "Couldn't move this to-do to To Accept.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没能把这条待办转到待验收。"
+          }
+        }
+      }
+    },
+    "Send Back Anyway": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仍然退回"
+          }
+        }
+      }
+    },
+    "Couldn't send this to-do back to In Progress.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没能把这条待办退回进行中。"
+          }
+        }
+      }
+    },
+    "Send this to-do back to In Progress before starting it again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "先把这条待办退回进行中，再开工。"
+          }
+        }
+      }
+    },
+    "Work that's done but still has to be deployed and checked. Its workspace stays open and it doesn't count as in progress. Click [To Accept] on a to-do in progress to move it here.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "活干完了、还要等部署和验收的放在这里。工作区保持打开，不算进行中。在进行中的待办上点 [待验收] 就会转到这里。"
+          }
+        }
+      }
+    },
+    "Parked to-dos. Right-click one to unpark or drop it, or drag it into a quadrant.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "搁置的待办。右键可以取消搁置或放弃，也可以拖进象限。"
           }
         }
       }

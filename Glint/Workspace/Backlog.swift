@@ -9,6 +9,10 @@ import Foundation
 enum BacklogStatus: String, CaseIterable {
     case review = "待审核"
     case doing = "进行中"
+    /// Fork: the work is done in its workspace and waits on the user to
+    /// check it (deployed, pushed…). Keeps its workspace and terminal, but
+    /// leaves the board and doesn't count against the in-progress limit.
+    case verifying = "待验收"
     case todo = "待办"
     case parked = "搁置"
     case done = "完成"
@@ -19,6 +23,8 @@ enum BacklogStatus: String, CaseIterable {
     /// in done/.
     var isOnBoard: Bool { self == .review || self == .todo || self == .doing }
     var isClosed: Bool { self == .done || self == .dropped }
+    /// Still linked to the workspace it was started in.
+    var holdsWorkspace: Bool { self == .doing || self == .verifying }
 }
 
 /// Eisenhower quadrant, written by the panel as `quadrant:` in the file.
@@ -75,6 +81,8 @@ struct BacklogItem: Identifiable, Equatable {
     /// report`). The user still has to mark it 完成; until then the map
     /// shows it as 待验收.
     var reported: String?
+    /// Fork: when it was moved to 待验收 (`verifying:` line), same format.
+    var verifying: String?
     /// The 阶段小结 section: what the agent says it built, in its own words.
     var summary: String = ""
     /// When it was put in the panel's inbox (`yyyy-MM-dd HH:mm`). Only
@@ -97,11 +105,11 @@ struct BacklogItem: Identifiable, Equatable {
     /// Shown in the to-do panel. A stage planned on the map stays off the
     /// panel until it's put in the inbox; anything being worked on shows.
     var inPanel: Bool {
-        problem != nil || node == nil || inbox != nil || status == .doing
+        problem != nil || node == nil || inbox != nil || status.holdsWorkspace
     }
 
     var canRemoveFromInbox: Bool {
-        node != nil && inbox != nil && status != .doing && !status.isClosed
+        node != nil && inbox != nil && !status.holdsWorkspace && !status.isClosed
     }
 
     /// File name minus `.md` and the `007-` number prefix — the secretary
@@ -144,7 +152,7 @@ enum BacklogDocument {
     /// `# comment` (the template annotates them). Free-text keys like
     /// `title` keep any `#` they contain.
     private static let commentedKeys: Set<String> = ["id", "weight", "status", "created", "started", "closed", "workspace",
-                                                     "images", "quadrant", "rank", "after", "reported", "inbox",
+                                                     "images", "quadrant", "rank", "after", "reported", "inbox", "verifying",
                                                      "mode", "closed_by", "resume_agent", "resume_session"]
 
     static func lines(_ text: String) -> [String] {
@@ -362,6 +370,7 @@ enum BacklogDocument {
             after: nonEmpty("after").flatMap { Int($0.trimmingCharacters(in: CharacterSet(charactersIn: "# "))) },
             feedback: nonEmpty("feedback"),
             reported: nonEmpty("reported"),
+            verifying: nonEmpty("verifying"),
             summary: parsed.summary,
             inbox: nonEmpty("inbox"),
             isPair: nonEmpty("mode")?.lowercased() == pairMode,
@@ -519,6 +528,16 @@ extension BacklogDocument {
     }
 }
 
+/// Fork: the pages of the panel's inbox area (计划中 │ 待验收 │ 搁置).
+enum BacklogInboxView: String, CaseIterable {
+    /// The inbox proper: on the board but not in a quadrant yet.
+    case planned
+    case verifying
+    case parked
+
+    static let storageKey = "glint.backlogInboxView"
+}
+
 /// Where cards sit on the four-quadrant board. Pure: the panel asks it for
 /// each lane's order and for the `quadrant` / `rank` writes a drop needs.
 enum BacklogBoard {
@@ -532,20 +551,36 @@ enum BacklogBoard {
 
     /// Cards in one lane (nil = the inbox), in display order. In a quadrant
     /// the ones in progress come first, then the rest; each part by rank.
-    /// The inbox has no ranks: by number, with parked ones (wherever their
-    /// file says they were) at the bottom.
+    /// The inbox has no ranks: by number. Parked and 待验收 cards are in
+    /// neither: see `shelf`.
     static func lane(_ quadrant: BacklogQuadrant?, in items: [BacklogItem]) -> [BacklogItem] {
         let readable = items.filter { $0.problem == nil && $0.inPanel }
         guard quadrant != nil else {
-            let open = readable.filter { $0.status.isOnBoard && $0.quadrant == nil }.sorted(by: byNumber)
-            let parked = readable.filter { $0.status == .parked }.sorted(by: byNumber)
-            return open + parked
+            return readable.filter { $0.status.isOnBoard && $0.quadrant == nil }.sorted(by: byNumber)
         }
         let cards = readable.filter { $0.status.isOnBoard && $0.quadrant == quadrant }
         return cards.sorted { a, b in
             if (a.status == .doing) != (b.status == .doing) { return a.status == .doing }
             let ra = a.rank ?? .max, rb = b.rank ?? .max
             return ra != rb ? ra < rb : byNumber(a, b)
+        }
+    }
+
+    /// What one page of the inbox area lists. 待验收 and parked cards keep
+    /// the quadrant their file names (they go back there when they return)
+    /// but only show here. 待验收: the longest waiting first.
+    static func shelf(_ view: BacklogInboxView, in items: [BacklogItem]) -> [BacklogItem] {
+        let readable = items.filter { $0.problem == nil && $0.inPanel }
+        switch view {
+        case .planned:
+            return lane(nil, in: items)
+        case .verifying:
+            return readable.filter { $0.status == .verifying }.sorted { a, b in
+                let ta = a.verifying ?? "", tb = b.verifying ?? ""
+                return ta != tb ? ta < tb : byNumber(a, b)
+            }
+        case .parked:
+            return readable.filter { $0.status == .parked }.sorted(by: byNumber)
         }
     }
 
@@ -824,10 +859,11 @@ final class BacklogStore: ObservableObject {
     }
 
     /// Drop a card into a quadrant (nil = back to the inbox) above
-    /// `beforeID`. A parked card must be unparked before placing it in a quadrant.
+    /// `beforeID`. A parked card must be unparked before placing it in a
+    /// quadrant; a 待验收 one has to be sent back first.
     @discardableResult
     func place(_ id: String, in quadrant: BacklogQuadrant?, before beforeID: String?) -> Bool {
-        guard let moving = item(id: id), moving.problem == nil,
+        guard let moving = item(id: id), moving.problem == nil, moving.status != .verifying,
               quadrant == nil || moving.status != .parked else { return false }
         let changes = BacklogBoard.placements(moving: id, to: quadrant, before: beforeID, in: items)
         NSLog("%@", "📖 [BacklogStore.place] id=\(id) status=\(moving.status.rawValue) 原象限=\(moving.quadrant?.rawValue ?? "nil") → \(quadrant?.rawValue ?? "收件箱") before=\(beforeID ?? "末尾") 写入=\(changes.map { "\($0.id):\($0.quadrant?.rawValue ?? "nil")" })")
@@ -849,14 +885,20 @@ final class BacklogStore: ObservableObject {
     }
 
     @discardableResult
-    func setStatus(_ item: BacklogItem, _ status: BacklogStatus) -> Bool {
+    func setStatus(_ item: BacklogItem, _ status: BacklogStatus, now: Date = Date()) -> Bool {
         if status.isClosed { return close(item, as: status) }
         NSLog("%@", "📖 [BacklogStore.setStatus] id=\(item.id) \(item.status.rawValue) → \(status.rawValue) 文件里的象限=\(self.item(id: item.id)?.quadrant?.rawValue ?? "nil") 已知象限=\(knownPlacement[item.id]?.quadrant?.rawValue ?? "nil")")
         return rewrite(item) { text in
             var text = try BacklogDocument.setField(text, "status", status.rawValue)
-            if status != .doing, item.status == .doing {
+            // 进行中 ⇄ 待验收 keeps the workspace; anything else lets it go.
+            if !status.holdsWorkspace, item.status.holdsWorkspace {
                 text = try BacklogDocument.setField(text, "started", "")
                 text = try BacklogDocument.setField(text, "workspace", "")
+            }
+            if status == .verifying, item.status != .verifying {
+                text = try BacklogDocument.setField(text, "verifying", Self.minuteString(now))
+            } else if status != .verifying, item.verifying != nil {
+                text = try BacklogDocument.setField(text, "verifying", "")
             }
             // Sent back to be worked on again: the agent's "finished" no longer holds.
             if item.reported != nil {
@@ -872,10 +914,11 @@ final class BacklogStore: ObservableObject {
         // Keep the original link and start time. Closing only after the write
         // succeeds leaves the running terminal alone if the file can't be saved.
         guard rewrite(fresh, { text in
-            let text = try BacklogDocument.setField(text, "status", BacklogStatus.parked.rawValue)
+            var text = try BacklogDocument.setField(text, "status", BacklogStatus.parked.rawValue)
+            if fresh.verifying != nil { text = try BacklogDocument.setField(text, "verifying", "") }
             return fresh.reported == nil ? text : try BacklogDocument.setField(text, "reported", "")
         }) else { return false }
-        if let id = fresh.workspace, fresh.status == .doing { store.parkBacklogWorkspace(id) }
+        if let id = fresh.workspace, fresh.status.holdsWorkspace { store.parkBacklogWorkspace(id) }
         PairRegistry.shared.invalidate()
         return true
     }
@@ -934,13 +977,13 @@ final class BacklogStore: ObservableObject {
 
     func markDoneAndCloseWorkspace(_ item: BacklogItem, in store: WorkspaceStore) {
         let fresh = Self.read(item.url)
-        guard fresh.status == .doing, let id = fresh.workspace, id == item.workspace,
+        guard fresh.status.holdsWorkspace, let id = fresh.workspace, id == item.workspace,
               store.workspaces.contains(where: { $0.id == id && !$0.archived }) else { return }
         // Taken before the workspace goes: History needs it to reopen the chat.
         let resume = store.backlogResume(workspace: id)
         store.deleteWorkspace(id) {
             let current = Self.read(fresh.url)
-            guard current.status == .doing, current.workspace == id else { return false }
+            guard current.status.holdsWorkspace, current.workspace == id else { return false }
             return close(current, as: .done, resume: resume)
         }
     }
@@ -1045,6 +1088,7 @@ final class BacklogStore: ObservableObject {
     enum StartError: Error, Equatable {
         case needsReview
         case parked
+        case verifying
         case noProject
         case projectMissing(String)
         case createFailed
@@ -1056,6 +1100,7 @@ final class BacklogStore: ObservableObject {
             case let .provider(message): return message
             case .needsReview: return String(localized: "Review the prompt before starting this to-do.")
             case .parked: return String(localized: "Unpark this to-do before starting it.")
+            case .verifying: return String(localized: "Send this to-do back to In Progress before starting it again.")
             case .noProject: return String(localized: "This to-do has no project folder.")
             case let .projectMissing(path): return String(localized: "Project folder not found: \(path)")
             case .createFailed: return String(localized: "Couldn't create the workspace.")
@@ -1200,6 +1245,7 @@ final class BacklogStore: ObservableObject {
     private func startProblem(_ item: BacklogItem) -> StartError? {
         guard item.status != .review else { return .needsReview }
         guard item.status != .parked else { return .parked }
+        guard item.status != .verifying else { return .verifying }
         guard let project = item.project else { return .noProject }
         var isDir: ObjCBool = false
         guard FileManager.default.fileExists(atPath: project, isDirectory: &isDir), isDir.boolValue else {

@@ -160,7 +160,7 @@ final class WorkLogTracker {
         for url in urls where url.pathExtension.lowercased() == "md" {
             guard let text = try? String(contentsOf: url, encoding: .utf8) else { continue }
             let item = BacklogDocument.item(url: url, text: text)
-            guard item.problem == nil, item.status == .doing,
+            guard item.problem == nil, item.status.holdsWorkspace,
                   let workspace = item.workspace, let number = item.number else { continue }
             out[workspace] = number
         }
