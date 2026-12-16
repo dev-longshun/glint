@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import Glint
 
@@ -1032,6 +1033,36 @@ final class BacklogTests: XCTestCase {
         XCTAssertTrue(backlog.place("007-a.md", in: nil, before: nil))
         backlog.reload()
         XCTAssertNil(backlog.item(id: "007-a.md")?.quadrant)
+    }
+
+    func testToolbarFitsBesidePanelWithLongWorkspaceName() {
+        let store = WorkspaceStore(activity: PaneActivityStore())
+        let updater = UpdaterController()
+        var workspace = Workspace.fresh(name: UUID().uuidString, accentHex: "5E5CE6", symbol: "terminal")
+        workspace.userNamed = true
+        let originalGlass = store.glassEffect
+        defer { store.glassEffect = originalGlass }
+        store.workspaces = [workspace]
+        store.selectedWorkspaceID = workspace.id
+        for worktree in [false, true] {
+            if worktree {
+                store.workspaces[0].source = WorkspaceSource(kind: .localWorktree, branch: UUID().uuidString)
+                store.newTab()
+            }
+            for glass in [false, true] {
+                store.glassEffect = glass
+                for collapsed in [false, true] {
+                    store.sidebarCollapsed = collapsed
+                    let host = NSHostingController(rootView: ToolbarHeader()
+                        .environmentObject(store).environmentObject(store.activity).environmentObject(updater))
+                    for width in [SidePanel.terminalMinWidth, 684, 960] {
+                        let size = host.sizeThatFits(in: CGSize(width: width, height: 52))
+                        XCTAssertEqual(size, CGSize(width: width, height: 52),
+                                       "worktree=\(worktree), glass=\(glass), collapsed=\(collapsed)")
+                    }
+                }
+            }
+        }
     }
 
     func testPanelWidthKeepsRoomForTheTerminal() {

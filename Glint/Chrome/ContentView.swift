@@ -488,7 +488,7 @@ struct ToolbarHeader: View {
     private var floating: Bool { store.glassEffect }
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 4) {
             // Leading island: sidebar toggle + wordmark share one glass
             // capsule (Photos' leading-cluster pattern). A bare wordmark
             // over the terminal is unreadable — text on text — so the brand
@@ -504,18 +504,20 @@ struct ToolbarHeader: View {
                 // Bound via menu (ShortcutStore.toggleSidebar); no hard-coded
                 // shortcut here so user overrides stay consistent.
 
-                GlintBrandMark()
-                    .padding(.trailing, 10)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 4) {
+                        GlintBrandMark().padding(.trailing, 10)
+                        if floating {
+                            Rectangle().fill(Theme.overlay(0.10)).frame(width: 1, height: 16)
+                        }
+                    }
+                    .fixedSize()
+                    Color.clear.frame(width: 0, height: 0)
+                }
 
                 // Keep the current workspace available in both sidebar
                 // layouts, including its stable accessibility identity.
-                if floating {
-                    Rectangle()
-                        .fill(Theme.overlay(0.10))
-                        .frame(width: 1, height: 16)
-                }
                 WorkspaceSwitcher()
-                    .padding(.leading, floating ? 0 : 6)
             }
             .liquidGlass(enabled: floating, cornerRadius: 19, tint: Theme.glassTint)
             .arrowPointer()
@@ -527,8 +529,11 @@ struct ToolbarHeader: View {
             // workspace, so the header looks exactly as before until you open
             // a second tab. Empty space falls through to the header's drag
             // strip, so window drag keeps working.
-            TabBar()
-                .padding(.horizontal, 12)
+            if let workspace = store.selectedWorkspace, workspace.tabs.count > 1 {
+                TabBar().frame(minWidth: 56)
+            } else {
+                Spacer(minLength: 0).layoutPriority(-1)
+            }
             // Workspace git/worktree button. Reflects the currently shown
             // terminal (the selected tab's focused pane), re-detected on every
             // switch. Lives here — not on the tab chips — because chips only
@@ -588,6 +593,7 @@ struct ToolbarHeader: View {
             // or glass-off, the buttons stay bare as before.
             .liquidGlass(enabled: store.glassEffect, cornerRadius: 19, tint: Theme.glassTint)
             .arrowPointer()
+            .layoutPriority(1)
         }
         // Traffic lights take ~78pt when sidebar is collapsed; otherwise the
         // sidebar reserves that gutter for us. In full screen there are no
@@ -645,8 +651,7 @@ struct ToolbarHeader: View {
 ///
 /// When the middle of the header can't hold every chip at full size,
 /// trailing chips fold into a "+N" capsule whose popover lists them in the
-/// same style language as the workspace switcher. The active tab is never
-/// folded away.
+/// same style language as the workspace switcher.
 struct TabBar: View {
     @EnvironmentObject var store: WorkspaceStore
     /// TabID of the chip currently mid-drag (nil otherwise). Used to lift
@@ -681,7 +686,18 @@ struct TabBar: View {
             // The capsule's own padding eats into the strip.
             available: available - (glassCluster ? 8 : 0)
         )
-        return HStack(spacing: 5) {
+        return ViewThatFits(in: .horizontal) {
+            chipRow(ws: ws, plan: plan)
+            TabOverflowChip(ws: ws, tabs: ws.tabs)
+        }
+        .padding(glassCluster ? 4 : 0)
+        .liquidGlass(enabled: glassCluster, cornerRadius: 19, tint: Theme.glassTint)
+        .arrowPointer()
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func chipRow(ws: Workspace, plan: TabBarPlan) -> some View {
+        HStack(spacing: 5) {
             ForEach(ws.tabs) { tab in
                 if !plan.overflowed.contains(tab.id) {
                     TabChip(ws: ws, tab: tab,
@@ -711,14 +727,7 @@ struct TabBar: View {
         }
         .coordinateSpace(name: kTabReorderSpace)
         .onPreferenceChange(ChipFrameKey.self) { chipFrames = $0 }
-        // Uniform 4pt inset: 30pt chips → a 38pt capsule, the same height
-        // and radius as the leading/trailing islands, with the chip pills
-        // (radius 15) concentric to the capsule's 19.
-        .padding(glassCluster ? 4 : 0)
-        .liquidGlass(enabled: glassCluster, cornerRadius: 19, tint: Theme.glassTint)
-        .arrowPointer()
         .fixedSize()
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .animation(.easeOut(duration: 0.15), value: plan)
         // Match the sidebar's reorder spring so chips slide into their
         // new slot the same way workspace cards do — keyed on the tab id
@@ -1610,29 +1619,10 @@ private struct HeaderGitButton: View {
 
     var body: some View {
         Button { open.toggle() } label: {
-            HStack(spacing: 5) {
-                Image(systemName: isWT ? "square.on.square.dashed" : "arrow.triangle.branch")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(isWT ? Theme.orange : store.accent)
-                Text(label)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(Theme.text2)
-                    .lineLimit(1).truncationMode(.middle)
-                    .frame(maxWidth: 110, alignment: .leading)
-                if let s = status, s.ahead > 0 || s.behind > 0 || s.dirtyCount > 0 {
-                    HStack(spacing: 4) {
-                        countChip("↑", s.ahead, Theme.green)
-                        countChip("↓", s.behind, store.accent)
-                        countChip("●", s.dirtyCount, Theme.orange)
-                    }
-                    .fixedSize()
-                }
+            ViewThatFits(in: .horizontal) {
+                branchDetails.fixedSize().padding(.horizontal, 9)
+                branchIcon.frame(width: 26)
             }
-            // Hug the content so a short branch name doesn't reserve the full
-            // 110pt cap — that reserved slack is what read as "too big" and left
-            // a gap between the name and the ahead/behind/dirty chips.
-            .fixedSize(horizontal: true, vertical: false)
-            .padding(.horizontal, 9)
             .frame(height: 38)
             .background(
                 Capsule(style: .continuous)
@@ -1643,10 +1633,36 @@ private struct HeaderGitButton: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
+        .accessibilityLabel(isWT ? "Worktree git status" : "Git status")
+        .accessibilityValue(Text(verbatim: label))
         .help(isWT ? "Worktree git status" : "Git status")
         .popover(isPresented: $open, arrowEdge: .bottom) {
             GitStatusPopover(ws: ws, close: { open = false })
                 .environmentObject(store)
+        }
+    }
+
+    private var branchIcon: some View {
+        Image(systemName: isWT ? "square.on.square.dashed" : "arrow.triangle.branch")
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(isWT ? Theme.orange : store.accent)
+    }
+
+    private var branchDetails: some View {
+        HStack(spacing: 5) {
+            branchIcon
+            Text(label)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(Theme.text2)
+                .lineLimit(1).truncationMode(.middle)
+                .frame(maxWidth: 110, alignment: .leading)
+            if let status, status.ahead > 0 || status.behind > 0 || status.dirtyCount > 0 {
+                HStack(spacing: 4) {
+                    countChip("↑", status.ahead, Theme.green)
+                    countChip("↓", status.behind, store.accent)
+                    countChip("●", status.dirtyCount, Theme.orange)
+                }
+            }
         }
     }
 }
@@ -1663,7 +1679,7 @@ private struct ToolbarIconButton: View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: fontSize, weight: .medium))
-                .frame(width: 38, height: 38)
+                .frame(minWidth: 26, idealWidth: 38, maxWidth: 38, minHeight: 38, maxHeight: 38)
                 .background(
                     // Circular hover well, inset so it always stays inside
                     // the surrounding glass capsule — a rounded square's
@@ -1787,7 +1803,7 @@ private struct WorkspaceSwitcher: View {
         Button {
             isOpen.toggle()
         } label: {
-            HStack(spacing: 7) {
+            HStack(spacing: 4) {
                 if let ws = store.selectedWorkspace {
                     WorkspaceMicroIcon(ws: ws, kind: store.iconKind(for: ws), size: 16)
                 }
@@ -1795,13 +1811,13 @@ private struct WorkspaceSwitcher: View {
                     .font(.system(size: 12.5, weight: .medium))
                     .foregroundStyle(Theme.text1)
                     .lineLimit(1)
+                    .truncationMode(.middle)
                 Image(systemName: "chevron.down")
                     .font(.system(size: 8, weight: .bold))
                     .foregroundStyle(Theme.text3)
                     .rotationEffect(.degrees(isOpen ? 180 : 0))
             }
-            .padding(.leading, glassPill ? 8 : 5)
-            .padding(.trailing, glassPill ? 12 : 8)
+            .padding(.horizontal, 5)
             .padding(.vertical, glassPill ? 0 : 4)
             .frame(height: glassPill ? 38 : nil)
             .background {
@@ -1823,12 +1839,12 @@ private struct WorkspaceSwitcher: View {
             }
             .animation(.easeOut(duration: 0.15), value: isOpen)
             .animation(.easeOut(duration: 0.12), value: hover)
-            .fixedSize()
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("current-workspace")
         .accessibilityLabel(Text(verbatim: currentName))
         .accessibilityValue(Text(verbatim: currentName))
+        .help(Text(verbatim: currentName))
         .onHover { hover = $0 }
         .popover(isPresented: $isOpen, arrowEdge: .bottom) {
             WorkspaceSwitcherPopover { isOpen = false }
