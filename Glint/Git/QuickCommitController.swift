@@ -31,8 +31,6 @@ enum QuickCommitPreferences {
     }
 }
 
-/// What one run uses. The header menu can override the saved choice for a
-/// single run without touching the settings.
 struct QuickCommitChoice: Equatable {
     var model: String
     var provider: CCSwitchProviderName?
@@ -130,17 +128,12 @@ enum QuickCommitAnalysis {
 final class QuickCommitController: ObservableObject {
     static let shared = QuickCommitController()
 
-    /// Workspace → mode of the run in flight.
-    @Published private(set) var running: [UUID: QuickCommitMode] = [:]
-    /// Workspace → result waiting to be shown on the header button.
-    @Published var results: [UUID: QuickCommitResult] = [:]
-
-    func isRunning(_ id: UUID) -> Bool { running[id] != nil }
+    @Published private(set) var running: [UUID: (mode: QuickCommitMode, run: QuickCommitRun)] = [:]
+    @Published private(set) var results: [UUID: QuickCommitResult] = [:]
 
     func dismissResult(_ id: UUID) { results[id] = nil }
 
-    func start(_ mode: QuickCommitMode, workspaceID: UUID, store: WorkspaceStore,
-               choice: QuickCommitChoice = .saved()) {
+    func start(_ mode: QuickCommitMode, workspaceID: UUID, store: WorkspaceStore) {
         guard running[workspaceID] == nil,
               let ws = store.workspaces.first(where: { $0.id == workspaceID }),
               store.effectiveGitPath(for: ws) != nil else { return }
@@ -164,31 +157,37 @@ final class QuickCommitController: ObservableObject {
             store.paneAgentState[.init(workspace: workspaceID, pane: pane)]
                 .map { WorkspaceStore.isBusyStatus($0.status) } ?? false
         }
+        let choice = QuickCommitChoice.saved()
+        let run = QuickCommitRun()
         results[workspaceID] = nil
-        running[workspaceID] = mode
+        running[workspaceID] = (mode, run)
 
         Task.detached(priority: .userInitiated) {
-            let outcome: QuickCommitAnalysis.Outcome
-            do {
-                outcome = try QuickCommitAnalysis.analyze(currentID: workspaceID, candidates: candidates)
-            } catch {
-                await self.finish(workspaceID, store: store, ids: [workspaceID],
-                                  result: Self.failure(error.localizedDescription, choice: choice))
-                return
+            await QuickCommitRun.$current.withValue(run) {
+                let outcome: QuickCommitAnalysis.Outcome
+                do {
+                    outcome = try QuickCommitAnalysis.analyze(currentID: workspaceID, candidates: candidates)
+                } catch {
+                    await self.finish(workspaceID, store: store, ids: [workspaceID],
+                                      result: Self.failure(error.localizedDescription, choice: choice))
+                    return
+                }
+                guard await self.confirm(workspaceID, agentBusy: agentBusy, others: outcome.otherNames) else { return }
+                let result = Self.execute(mode: mode, outcome: outcome, choice: choice)
+                await self.finish(workspaceID, store: store, ids: outcome.sharedWorkspaceIDs, result: result)
             }
-            let proceed = await self.confirm(agentBusy: agentBusy, others: outcome.otherNames)
-            guard proceed else {
-                await self.cancel(workspaceID)
-                return
-            }
-            let result = Self.execute(mode: mode, outcome: outcome, choice: choice)
-            await self.finish(workspaceID, store: store, ids: outcome.sharedWorkspaceIDs, result: result)
         }
     }
 
-    private func cancel(_ id: UUID) { running[id] = nil }
+    func cancel(_ id: UUID, store: WorkspaceStore) {
+        guard let active = running[id] else { return }
+        active.run.cancel()
+        running[id] = nil
+        store.refreshGitStatusNow(for: id)
+    }
 
     private func finish(_ id: UUID, store: WorkspaceStore, ids: [UUID], result: QuickCommitResult) {
+        guard running[id]?.run === QuickCommitRun.current else { return }
         running[id] = nil
         results[id] = result
         for workspace in Set(ids + [id]) { store.refreshGitStatusNow(for: workspace) }
@@ -199,7 +198,8 @@ final class QuickCommitController: ObservableObject {
         }
     }
 
-    private func confirm(agentBusy: Bool, others: [String]) -> Bool {
+    private func confirm(_ id: UUID, agentBusy: Bool, others: [String]) -> Bool {
+        guard running[id]?.run === QuickCommitRun.current else { return false }
         guard agentBusy || !others.isEmpty else { return true }
         let alert = NSAlert()
         alert.messageText = agentBusy
@@ -217,7 +217,9 @@ final class QuickCommitController: ObservableObject {
         alert.informativeText = lines.joined(separator: "\n")
         alert.addButton(withTitle: String(localized: "Commit"))
         alert.addButton(withTitle: String(localized: "Cancel"))
-        return alert.runModal() == .alertFirstButtonReturn
+        let proceed = alert.runModal() == .alertFirstButtonReturn
+        if !proceed { running[id] = nil }
+        return proceed
     }
 
     nonisolated private static func failure(_ message: String, choice: QuickCommitChoice) -> QuickCommitResult {
@@ -236,10 +238,14 @@ final class QuickCommitController: ObservableObject {
         defer { if let groupsFile { try? FileManager.default.removeItem(at: groupsFile) } }
         let arguments = choice.arguments(mode: mode, repo: outcome.root, groupsFile: groupsFile?.path)
         do {
-            // The CLI bounds each attempt at 180 s; allow primary + backup.
+            let attempts = choice.backup == nil ? 1 : 2
+            let timeout = TimeInterval((QuickCommitProcess.attemptSeconds + 20) * attempts)
             let output = try QuickCommitProcess.run(executable: ControlCLIIntegration.executableURL.path,
                                                     // Not the repo: a Debug CLI drops default.profraw in its cwd.
-                                                    arguments: arguments, cwd: NSTemporaryDirectory(), timeout: 400)
+                                                    arguments: arguments, cwd: NSTemporaryDirectory(), timeout: timeout)
+            if output.timedOut {
+                return failure(String(localized: "The commit helper timed out. Check the Git status before retrying."), choice: choice)
+            }
             if let result = try? JSONDecoder().decode(QuickCommitResult.self, from: output.stdout) {
                 return result
             }

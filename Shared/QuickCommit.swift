@@ -50,35 +50,64 @@ struct QuickCommitProcessResult {
     var timedOut: Bool
 }
 
+final class QuickCommitRun: @unchecked Sendable {
+    @TaskLocal static var current: QuickCommitRun?
+    private let lock = NSLock()
+    private var process: Process?
+    private var cancelled = false
+
+    func launch(_ child: Process) throws {
+        try lock.withLock {
+            guard !cancelled else { throw CancellationError() }
+            try child.run()
+            process = child
+        }
+    }
+
+    func finish() {
+        lock.withLock { process = nil }
+    }
+
+    func cancel() {
+        lock.withLock {
+            cancelled = true
+            if let process, process.isRunning { Self.stopTree(process.processIdentifier) }
+        }
+    }
+
+    private static func stopTree(_ pid: pid_t) {
+        guard pid > 1, kill(pid, SIGSTOP) == 0 else { return }
+        var children = [pid_t](repeating: 0, count: 256)
+        let count = children.withUnsafeMutableBytes {
+            proc_listchildpids(pid, $0.baseAddress, Int32($0.count))
+        }
+        if count > 0 {
+            for child in children.prefix(Int(count)) { stopTree(child) }
+        }
+        kill(pid, SIGKILL)
+    }
+}
+
 enum QuickCommitProcess {
+    static let attemptSeconds = 45
+
     static func run(executable: String, arguments: [String], cwd: String?,
                     environment: [String: String]? = nil, stdin: String? = nil,
-                    timeout: TimeInterval? = nil) throws -> QuickCommitProcessResult {
-        let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("glint-quick-commit-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
-
-        let stdoutURL = directory.appendingPathComponent("stdout")
-        let stderrURL = directory.appendingPathComponent("stderr")
-        let stdinURL = directory.appendingPathComponent("stdin")
-        FileManager.default.createFile(atPath: stdoutURL.path, contents: nil)
-        FileManager.default.createFile(atPath: stderrURL.path, contents: nil)
+                    timeout: TimeInterval? = nil, redacting secret: String? = nil) throws -> QuickCommitProcessResult {
+        var streams: [UnsafeMutablePointer<FILE>] = []
+        defer { for stream in streams { fclose(stream) } }
+        func temporaryHandle() throws -> FileHandle {
+            guard let stream = tmpfile() else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+            streams.append(stream)
+            return FileHandle(fileDescriptor: fileno(stream), closeOnDealloc: false)
+        }
+        let stdoutHandle = try temporaryHandle()
+        let stderrHandle = try temporaryHandle()
+        let stdinHandle = try temporaryHandle()
         if let stdin {
-            try Data(stdin.utf8).write(to: stdinURL)
-        } else {
-            FileManager.default.createFile(atPath: stdinURL.path, contents: Data())
+            try stdinHandle.write(contentsOf: Data(stdin.utf8))
+            try stdinHandle.seek(toOffset: 0)
         }
-
-        let stdoutHandle = try FileHandle(forWritingTo: stdoutURL)
-        let stderrHandle = try FileHandle(forWritingTo: stderrURL)
-        let stdinHandle = try FileHandle(forReadingFrom: stdinURL)
-        defer {
-            try? stdoutHandle.close()
-            try? stderrHandle.close()
-            try? stdinHandle.close()
-        }
-
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = arguments
@@ -88,36 +117,25 @@ enum QuickCommitProcess {
         process.standardError = stderrHandle
         process.standardInput = stdinHandle
 
-        try process.run()
-
-        let lock = NSLock()
-        var timedOut = false
-        var timer: DispatchSourceTimer?
-        if let timeout {
-            let source = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
-            source.schedule(deadline: .now() + timeout)
-            source.setEventHandler {
-                lock.lock()
-                timedOut = true
-                lock.unlock()
-                if process.isRunning {
-                    process.terminate()
-                    kill(process.processIdentifier, SIGKILL)
-                }
-            }
-            source.resume()
-            timer = source
+        let run = QuickCommitRun.current ?? QuickCommitRun()
+        let done = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in done.signal() }
+        try run.launch(process)
+        defer { run.finish() }
+        let timedOut = done.wait(timeout: timeout.map { .now() + $0 } ?? .distantFuture) == .timedOut
+        if timedOut {
+            run.cancel()
+            process.waitUntilExit()
         }
-        process.waitUntilExit()
-        timer?.cancel()
 
-        let stdout = (try? Data(contentsOf: stdoutURL)) ?? Data()
-        let stderr = (try? Data(contentsOf: stderrURL)) ?? Data()
-        lock.lock()
-        let didTimeOut = timedOut
-        lock.unlock()
-        return QuickCommitProcessResult(terminationStatus: process.terminationStatus,
-                                        stdout: stdout, stderr: stderr, timedOut: didTimeOut)
+        func read(_ handle: FileHandle) throws -> Data {
+            try handle.seek(toOffset: 0)
+            let data = try handle.readToEnd() ?? Data()
+            guard let secret, !secret.isEmpty else { return data }
+            return Data(String(decoding: data, as: UTF8.self).replacingOccurrences(of: secret, with: "***").utf8)
+        }
+        return try QuickCommitProcessResult(terminationStatus: process.terminationStatus,
+                                            stdout: read(stdoutHandle), stderr: read(stderrHandle), timedOut: timedOut)
     }
 }
 
@@ -393,7 +411,8 @@ enum QuickCommitResultParser {
         }
         let detail = resultText.isEmpty ? stderr.trimmingCharacters(in: .whitespacesAndNewlines) : resultText
         if output.timedOut {
-            return QuickCommitResult(status: .failed, detail: "Timeout after 180 seconds. / 超过 180 秒未完成。",
+            let seconds = QuickCommitProcess.attemptSeconds
+            return QuickCommitResult(status: .failed, detail: "Timeout after \(seconds) seconds. / 超过 \(seconds) 秒未完成。",
                                      provider: provider, model: model, elapsedMs: elapsedMs)
         }
         if output.terminationStatus != 0 || isError {

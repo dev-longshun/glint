@@ -11919,39 +11919,6 @@
         }
       }
     },
-    "Commit all changes with a lightweight model": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "用轻量模型按提交规范提交全部改动"
-          }
-        }
-      }
-    },
-    "Model for this run": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "本次模型"
-          }
-        }
-      }
-    },
-    "Provider for this run": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "本次中转站"
-          }
-        }
-      }
-    },
     "Claude subscription": {
       "extractionState": "manual",
       "localizations": {
@@ -12062,6 +12029,17 @@
         }
       }
     },
+    "The commit helper timed out. Check the Git status before retrying.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "提交助手已超时，请先检查 Git 状态再重试。"
+          }
+        }
+      }
+    },
     "The commit helper returned no result.": {
       "extractionState": "manual",
       "localizations": {
@@ -12084,13 +12062,13 @@
         }
       }
     },
-    "The Commit button next to the git status in the toolbar runs Claude Code in the background with this model: it writes a message per the commit guide and commits, or commits and pushes. The agent session is not touched. It never force-pushes, rebases or resets.": {
+    "Open Git status in the toolbar to commit or commit and push. Claude Code runs in the background using the cc-line proxy from ~/.claude/settings.json. If the proxy is unavailable, the task stops without a direct connection.": {
       "extractionState": "manual",
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "顶栏 git 状态旁的「提交」按钮会在后台用这个模型运行 Claude Code：按提交规范写好信息直接提交，或提交并推送。不碰正在进行的 Agent 会话，也不会强推、rebase 或 reset。"
+            "value": "点顶栏的 Git 状态，选择「提交」或「提交并推送」。后台 Claude Code 使用 ~/.claude/settings.json 中的 cc-line 代理。代理不可用时会停止任务，不会直连。"
           }
         }
       }
@@ -12150,13 +12128,13 @@
         }
       }
     },
-    "Tried once when the first attempt fails, e.g. the subscription hit its limit.": {
+    "Tried once when the first attempt fails, except after a timeout.": {
       "extractionState": "manual",
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "首选失败时（比如订阅额度用完）自动换它再试一次。"
+            "value": "首选失败时自动换它再试一次。超时后不重试。"
           }
         }
       }

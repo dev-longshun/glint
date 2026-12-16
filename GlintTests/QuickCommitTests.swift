@@ -214,4 +214,40 @@ final class QuickCommitTests: XCTestCase {
         XCTAssertFalse(choice.arguments(mode: .commit, repo: "/r", groupsFile: "/g").contains("--backup-provider"))
         XCTAssertTrue(choice.arguments(mode: .commit, repo: "/r", groupsFile: "/g").contains("/g"))
     }
+
+    func testCancelledRunCannotStartAnotherProcess() throws {
+        let run = QuickCommitRun()
+        run.cancel()
+        try QuickCommitRun.$current.withValue(run) {
+            XCTAssertThrowsError(try QuickCommitProcess.run(executable: "/bin/echo", arguments: [], cwd: nil)) {
+                XCTAssertTrue($0 is CancellationError)
+            }
+        }
+    }
+
+    func testCancelAndTimeoutStopDescendants() async throws {
+        for manual in [true, false] {
+            let run = QuickCommitRun()
+            let marker = directory.appendingPathComponent(manual ? "cancel" : "timeout")
+            let task = Task.detached {
+                try QuickCommitRun.$current.withValue(run) {
+                    try QuickCommitProcess.run(executable: "/bin/sh",
+                        arguments: ["-c", "sleep 15 & echo $! > \"$1\"; wait", "helper", marker.path],
+                        cwd: nil, timeout: manual ? 5 : 1)
+                }
+            }
+            for _ in 0..<100 where !FileManager.default.fileExists(atPath: marker.path) {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            if manual { run.cancel() }
+            let output = try await task.value
+            XCTAssertEqual(output.timedOut, !manual)
+            XCTAssertNotEqual(output.terminationStatus, 0)
+            let pid = try XCTUnwrap(pid_t(String(contentsOf: marker).trimmingCharacters(in: .whitespacesAndNewlines)))
+            for _ in 0..<100 where kill(pid, 0) == 0 {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            XCTAssertEqual(kill(pid, 0), -1)
+        }
+    }
 }

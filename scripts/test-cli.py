@@ -531,6 +531,14 @@ class CommitCommandTests(unittest.TestCase):
     FAKE_CLAUDE = r"""#!/bin/sh
 cat > "$HOME/last-prompt.txt"
 printf '%s\n' "$@" > "$HOME/last-args.txt"
+printf 'started\n' >> "$HOME/attempts"
+for proxy in "$HTTPS_PROXY" "$https_proxy" "$HTTP_PROXY" "$http_proxy" "$ALL_PROXY" "$all_proxy"; do
+  [ "$proxy" = "http://cc:testPrivateProxy@127.0.0.1:$TEST_PORT" ] || exit 9
+done
+[ "$NO_PROXY" = 'localhost,127.0.0.1,::1' ] && [ "$no_proxy" = "$NO_PROXY" ] || exit 9
+[ "$CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC" = 1 ] && [ -z "$UNRELATED_SETTING" ] || exit 9
+printf 'routed\n' >> "$HOME/attempts"
+if [ "$TEST_ERROR" = 1 ]; then printf 'Failed via %s\n' "$HTTPS_PROXY" >&2; exit 1; fi
 case "$*" in
   *"claude 'primary'"*) printf '{"result":"API Error: 429","is_error":true}\n'; exit 1 ;;
 esac
@@ -548,6 +556,19 @@ printf '{"result":"OK %s feat: ✨ fake\\n\\n多写一段说明","is_error":fals
         claude.write_text(self.FAKE_CLAUDE)
         claude.chmod(0o700)
         (self.root / '.zshrc').write_text('export PATH="$HOME/bin:/usr/bin:/bin:/usr/sbin:/sbin"\n')
+        self.listener = socket.socket()
+        self.addCleanup(self.listener.close)
+        self.listener.bind(('127.0.0.1', 0))
+        self.listener.listen()
+        port = self.listener.getsockname()[1]
+        proxy = f'http://cc:testPrivateProxy@127.0.0.1:{port}'
+        self.route = dict.fromkeys(('HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy', 'ALL_PROXY', 'all_proxy'), proxy)
+        self.route.update(NO_PROXY='localhost,127.0.0.1,::1', no_proxy='localhost,127.0.0.1,::1',
+                          CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1', BROWSER='ccline-no-browser',
+                          TZ='America/Los_Angeles', UNRELATED_SETTING='ignored')
+        self.settings = self.root / '.claude' / 'settings.json'
+        self.settings.parent.mkdir()
+        self.settings.write_text(json.dumps({'env': self.route, 'hooks': {'ignored': []}}))
         database = self.root / '.cc-switch' / 'cc-switch.db'
         database.parent.mkdir()
         with sqlite3.connect(database) as db:
@@ -559,6 +580,7 @@ printf '{"result":"OK %s feat: ✨ fake\\n\\n多写一段说明","is_error":fals
         self.repo = self.root / 'repo'
         self.repo.mkdir()
         self.env = {'HOME': str(self.root), 'CFFIXED_USER_HOME': str(self.root), 'ZDOTDIR': str(self.root),
+                    'TEST_PORT': str(port), 'HTTPS_PROXY': 'http://wrong.invalid', 'no_proxy': '*',
                     'PATH': '/usr/bin:/bin:/usr/sbin:/sbin', 'GIT_CONFIG_GLOBAL': '/dev/null',
                     'GIT_AUTHOR_NAME': 't', 'GIT_AUTHOR_EMAIL': 't@example.test',
                     'GIT_COMMITTER_NAME': 't', 'GIT_COMMITTER_EMAIL': 't@example.test',
@@ -590,6 +612,8 @@ printf '{"result":"OK %s feat: ✨ fake\\n\\n多写一段说明","is_error":fals
         self.assertIn('Bash(git push --force:*)', settings['permissions']['deny'])
         self.assertIn('provider key claude', settings['apiKeyHelper'])
         self.assertNotIn('fake-commit-key', result.stdout)
+        self.assertEqual(plan['environment']['HTTPS_PROXY'], '***')
+        self.assertNotIn('testPrivateProxy', result.stdout + result.stderr)
         self.assertIn('然后推送到远程', plan['prompt'])
         self.assertIn('新文件.txt', plan['prompt'])
 
@@ -600,10 +624,43 @@ printf '{"result":"OK %s feat: ✨ fake\\n\\n多写一段说明","is_error":fals
         self.assertEqual(report['status'], 'ok')
         self.assertEqual(report['provider'], 'Backup')
         self.assertEqual(report['title'], 'feat: ✨ fake')
+        self.assertEqual((self.root / 'attempts').read_text().splitlines(), ['started', 'routed'] * 2)
         status = subprocess.run(['git', 'status', '--porcelain'], cwd=self.repo, env=self.env,
                                 text=True, capture_output=True).stdout
         self.assertEqual(status, '')
         self.assertNotIn('fake-commit-key', result.stdout + result.stderr)
+
+    def test_subscription_uses_line_without_modifying_settings(self):
+        before = self.settings.read_bytes()
+        result = self.commit()
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertEqual(json.loads(result.stdout)['provider'], 'subscription')
+        self.assertEqual(self.settings.read_bytes(), before)
+        self.assertNotIn('testPrivateProxy', (self.root / 'last-args.txt').read_text())
+
+    def test_invalid_or_unavailable_line_never_starts_claude(self):
+        for contents in (None, '{', '{}', json.dumps({'env': dict(self.route, NO_PROXY='*')}),
+                         json.dumps({'env': dict(self.route, https_proxy='http://wrong.invalid')})):
+            if contents is not None:
+                self.settings.write_text(contents)
+            else:
+                self.settings.rename(self.root / 'original.json')
+            result = self.commit('--backup-provider', 'backup')
+            self.assertEqual(result.returncode, 1)
+            self.assertIn('cc-line', json.loads(result.stdout)['detail'])
+            self.assertFalse((self.root / 'attempts').exists())
+        self.listener.close()
+        self.settings.write_text(json.dumps({'env': self.route}))
+        result = self.commit('--provider', 'backup')
+        self.assertEqual(result.returncode, 1)
+        self.assertFalse((self.root / 'attempts').exists())
+
+    def test_proxy_credentials_redacted_from_errors(self):
+        self.env['TEST_ERROR'] = '1'
+        result = self.commit()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('Failed via', json.loads(result.stdout)['detail'])
+        self.assertNotIn('testPrivateProxy', result.stdout + result.stderr)
 
     def test_failure_without_backup_exits_nonzero(self):
         result = self.commit('--provider', 'primary')

@@ -9,6 +9,7 @@ import AppKit
 
 struct GitStatusPopover: View {
     @EnvironmentObject var store: WorkspaceStore
+    @ObservedObject private var commits = QuickCommitController.shared
     let ws: Workspace
     var close: () -> Void = {}
 
@@ -73,22 +74,30 @@ struct GitStatusPopover: View {
                 }
             }
 
-            // Fork: one-click commit, same as the header Commit button.
-            if path != nil, let s = status, s.dirtyCount > 0 || s.ahead > 0 {
+            if let mode = commits.running[ws.id]?.mode {
+                HStack(spacing: 7) {
+                    ProgressView().controlSize(.small)
+                    Text(mode == .push ? "Pushing…" : "Committing…")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(Theme.text2)
+                    Spacer()
+                    popButton("Cancel") { commits.cancel(ws.id, store: store) }
+                        .frame(width: 92)
+                }
+            } else if path != nil, let s = status, s.dirtyCount > 0 || s.ahead > 0 {
                 HStack(spacing: 7) {
                     popButton(s.dirtyCount > 0 ? "Commit" : "Push", prominent: true) {
-                        close()
-                        QuickCommitController.shared.start(s.dirtyCount > 0 ? .commit : .push,
-                                                           workspaceID: ws.id, store: store)
+                        commits.start(s.dirtyCount > 0 ? .commit : .push, workspaceID: ws.id, store: store)
                     }
                     if s.dirtyCount > 0 {
                         popButton("Commit and Push", prominent: true) {
-                            close()
-                            QuickCommitController.shared.start(.push, workspaceID: ws.id, store: store)
+                            commits.start(.push, workspaceID: ws.id, store: store)
                         }
                     }
                 }
-                .disabled(QuickCommitController.shared.isRunning(ws.id))
+            }
+            if let result = commits.results[ws.id] {
+                QuickCommitResultView(result: result) { commits.dismissResult(ws.id) }
             }
 
             // A plain git workspace isn't isolated — offer the one-click jump to

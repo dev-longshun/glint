@@ -194,9 +194,9 @@
    - 不在启动时自己调高 `RLIMIT_NOFILE`：Ghostty 会把调高后的值当原始值，所有终端子进程都会继承调高后的上限，改变终端里程序的运行环境。
    - 测试：`GitRepositoryWatcherTests.testWatcherDoesNotHoldAncestorDirectoryDescriptors`、`AgentHookRoutingTests.testBridgeRetriesSamePathAfterFailedBind` / `testBridgeStopsRetryingAfterLimit`。
 
-25. **顶栏一键提交 / 提交并推送（#270）**
-   - 入口：`ContentView.ToolbarHeader` 在 `HeaderGitButton` 右侧挂 `HeaderQuickCommitButton`（`Glint/Chrome/QuickCommitButton.swift`），有改动、有待推送提交、正在执行或有结果待看时才显示；点按钮本体 = 提交，▾ 里有「提交并推送」和只影响这一次的模型 / 中转站。`GitStatusPopover` 里也有「提交」「提交并推送」（无改动只有待推送时显示「推送」）。设置在 `QuickCommitSettings.swift` 的 `QuickCommitCard`（SettingsView 只挂一行）：模型默认 `haiku`，中转站默认「Claude 订阅」，可选 CC Switch 的 Claude 中转站和备用中转站（首选失败换备用再试一次），偏好只存 ID 和名称。
-   - 执行：`Glint/Git/QuickCommitController.swift` 在后台起 `glint commit`（`CLI/CommitCommand.swift`），不往 Agent 会话输入任何东西。CLI 收集现状拼提示词（`Shared/QuickCommit.swift`），跑 `claude -p --model <m> --effort low --setting-sources "" --settings <deny + 中转站> --strict-mcp-config --tools Bash --permission-mode bypassPermissions --no-session-persistence --output-format json`，结果取最后一个 `OK …` / `SKIP …` 行。
+25. **顶栏 Git 弹窗一键提交 / 提交并推送（#270、#273）**
+   - 入口只保留 `GitStatusPopover` 里的「提交」「提交并推送」（无改动只有待推送时显示「推送」），运行时在弹窗内显示状态和取消按钮；移除顶栏独立提交按钮。设置在 `QuickCommitSettings.swift` 的 `QuickCommitCard`：模型默认 `haiku`，CC Switch 中转站默认 Claude 订阅，可选主备站，偏好只存 ID 和名称。
+   - 执行：`Glint/Git/QuickCommitController.swift` 在后台起 `glint commit`（`CLI/CommitCommand.swift`），不往 Agent 会话输入任何东西。每次只读 `~/.claude/settings.json` 中 cc-line 写入的代理环境变量，并确认代理配置完整、本机代理端口可连接；配置无效或线路中断时停止，不直连。代理环境仅注入本次 CLI / Claude 子进程，不写任何 Claude 配置。CLI 跑 `claude -p --model <m> --effort low --setting-sources "" --settings <deny + 中转站> --strict-mcp-config --tools Bash --permission-mode bypassPermissions --no-session-persistence --output-format json`，结果取最后一个 `OK …` / `SKIP …` 行。
    - 为什么这样写（2026-12-15 用 15 个真实场景验证过，3～9 秒一次）：
      - `--setting-sources ""`：不加载用户 settings，Glint 装在 `~/.claude/settings.json` 的 hooks 不触发，侧栏不会把这个后台进程当成 Agent。不能换成 `--bare`，它不读 OAuth，用不了订阅。
      - 权限用 bypass + deny 列表（`QuickCommitSettingsJSON.deny`：reset、强推、clean、checkout、restore、rebase、stash、branch -D、amend、rm 等），不用 allowedTools 白名单：Haiku 爱写 `cd x && git … @{u}`，白名单会全拒。
@@ -204,8 +204,8 @@
      - 收集 diff 不得改 index：未跟踪文件用 `git diff --no-index /dev/null <file>`，不能用 `git add -N` + `git reset`（会冲掉用户已暂存的内容）。上限 60000 字节。
      - Agent 正在工作（`WorkspaceStore.isBusyStatus`）时先弹确认。
    - 提交规范优先读被提交仓库的 `.claude/skills/protocol-dev/references/commit-guide.md`，没有就用内置副本（模板仓库原文）。
-   - 中转站：`TaskProviderLaunch.claudeConfiguration` 是从 `prepare` 的 Claude 分支抽出来的，开工和一键提交共用，凭据仍只走 `glint provider key` 管道。`ProviderCommand.resolve` 改为 internal 供 `commit` 找 `claude`。
-   - 测试：`QuickCommitTests`、`scripts/test-cli.py` 的 `CommitCommandTests`（假 claude 真提交、dry-run 不漏 key、首选失败换备用）。上游若改顶栏按钮组或 `GitStatusPopover`：保留这两个挂点。
+   - 中转站：`TaskProviderLaunch.claudeConfiguration` 是从 `prepare` 的 Claude 分支抽出来的，开工和一键提交共用，凭据仍只走 `glint provider key` 管道。`ProviderCommand.resolve` 改为 internal 供 `commit` 找 `claude`。单次最长 45 秒；取消或超时会结束整个子进程树，且不再自动重试，避免提交结果不明时执行第二次。
+   - 测试：`QuickCommitTests`、`scripts/test-cli.py` 的 `CommitCommandTests`（假 claude 真提交、代理失效阻断、dry-run 不漏 key、首选失败换备用、取消与超时）。同步上游时只保留 Git 弹窗入口。
 
 26. **历史任务页（右侧面板第四个页签）**
    - `Glint/Chrome/HistoryPanel.swift`：列出 `done/` 里最近 60 个「完成」的任务（`BacklogStore.recentlyDone`），点一下：工作区还开着就跳过去，否则按任务文件里存的会话在新工作区恢复（`WorkspaceStore.reopenClosedBacklog`）。`SidePanelTab.history`、`SidePanelTabs`、`ContentView` 的 switch 要保留。

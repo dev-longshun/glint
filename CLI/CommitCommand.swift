@@ -11,6 +11,52 @@ struct CommitCommandError: Error {
     }
 }
 
+private struct CommitLine {
+    let environment: [String: String]
+    let password: String
+    let port: UInt16
+
+    init() throws {
+        let home = ProcessInfo.processInfo.environment["HOME"] ?? FileManager.default.homeDirectoryForCurrentUser.path
+        let file = URL(fileURLWithPath: home).appendingPathComponent(".claude/settings.json")
+        let keys = ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"]
+        let local = "localhost,127.0.0.1,::1"
+        guard let data = try? Data(contentsOf: file),
+              let settings = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let env = settings["env"] as? [String: Any],
+              let proxy = env["HTTPS_PROXY"] as? String,
+              let url = URLComponents(string: proxy), let password = url.password, !password.isEmpty,
+              let number = url.port, let port = UInt16(exactly: number), port > 0,
+              proxy == "http://cc:\(password)@127.0.0.1:\(port)",
+              keys.allSatisfy({ env[$0] as? String == proxy }),
+              env["NO_PROXY"] as? String == local, env["no_proxy"] as? String == local else {
+            throw CommitCommandError("Check the cc-line proxy in ~/.claude/settings.json. Direct connections are disabled. / 请检查 ~/.claude/settings.json 中的 cc-line 代理配置，已阻止直连。", code: 1)
+        }
+        let allowed = keys + ["NO_PROXY", "no_proxy", "BROWSER", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "TZ"]
+        self.environment = env.filter { allowed.contains($0.key) }.compactMapValues { $0 as? String }
+        self.password = password
+        self.port = port
+    }
+
+    func checkListener() throws {
+        let failure = CommitCommandError("cc-line is unavailable. Direct connections are disabled. / cc-line 未接通，已阻止直连。", code: 1)
+        let descriptor = socket(AF_INET, SOCK_STREAM, 0)
+        guard descriptor >= 0 else { throw failure }
+        defer { close(descriptor) }
+        var address = sockaddr_in()
+        address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_addr.s_addr = INADDR_LOOPBACK.bigEndian
+        address.sin_port = port.bigEndian
+        let connected = withUnsafePointer(to: &address) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                connect(descriptor, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        guard connected == 0 else { throw failure }
+    }
+}
+
 enum CommitCommand {
     static let usage = "Usage / 用法: glint commit [--mode commit|push] [--repo DIR] [--model M] [--provider ID] [--backup-provider ID] [--groups FILE] [--dry-run]"
 
@@ -35,10 +81,21 @@ enum CommitCommand {
 
     static func run(_ arguments: [String]) throws -> Int32 {
         let options = try parse(arguments)
+        let started = Date()
+        let providerName = options.providerID ?? "subscription"
+        let line: CommitLine
+        do {
+            line = try CommitLine()
+            if !options.dryRun { try line.checkListener() }
+        } catch {
+            if options.dryRun { throw error }
+            try writeJSON(failure(error, model: options.model, provider: providerName, elapsedMs: elapsed(started)))
+            return 1
+        }
+        let root = try QuickCommitShell.repoRoot(at: options.repo)
+        let groups = try loadGroups(options.groupsFile)
         if options.dryRun {
-            let root = try QuickCommitShell.repoRoot(at: options.repo)
-            let groups = try loadGroups(options.groupsFile)
-            let plan = try makePlan(options: options, repoRoot: root, groups: groups)
+            let plan = try makePlan(options: options, repoRoot: root, groups: groups, line: line)
             let report: [String: Any] = [
                 "executable": plan.executable,
                 "arguments": plan.arguments,
@@ -49,31 +106,26 @@ enum CommitCommand {
             return 0
         }
 
-        let started = Date()
-        let root = try QuickCommitShell.repoRoot(at: options.repo)
-        let groups = try loadGroups(options.groupsFile)
         var result: QuickCommitResult
-        var providerName = options.providerID == nil ? "subscription" : (options.providerID ?? "subscription")
+        var timedOut = false
         do {
-            (result, providerName) = try runOnce(options: options, repoRoot: root, groups: groups,
-                                                 providerID: options.providerID)
+            (result, timedOut) = try runOnce(options: options, repoRoot: root, groups: groups, line: line)
         } catch {
             result = failure(error, model: options.model, provider: providerName,
                              elapsedMs: elapsed(started))
         }
-        if result.status == .failed, let backup = options.backupProviderID, backup != options.providerID {
+        if result.status == .failed, !timedOut, let backup = options.backupProviderID, backup != options.providerID {
             do {
-                (result, providerName) = try runOnce(options: options, repoRoot: root, groups: groups,
-                                                     providerID: backup)
+                try line.checkListener()
+                var retry = options
+                retry.providerID = backup
+                result = try runOnce(options: retry, repoRoot: root, groups: groups, line: line).result
             } catch {
                 result = failure(error, model: options.model, provider: backup,
                                  elapsedMs: elapsed(started))
-                providerName = backup
             }
         }
         result.elapsedMs = elapsed(started)
-        result.provider = providerName
-        result.model = options.model
         try writeJSON(result)
         return result.status == .failed ? 1 : 0
     }
@@ -127,7 +179,7 @@ enum CommitCommand {
     }
 
     private static func makePlan(options: Options, repoRoot: String,
-                                 groups: [QuickCommitGroup]) throws -> Plan {
+                                 groups: [QuickCommitGroup], line: CommitLine) throws -> Plan {
         let status = try QuickCommitGather.status(repoRoot: repoRoot)
         let guide = QuickCommitPrompt.commitGuide(repoRoot: repoRoot)
         let prompt = QuickCommitPrompt.make(mode: options.mode, repoRoot: repoRoot,
@@ -149,6 +201,8 @@ enum CommitCommand {
             injected = configuration.injectedEnvironmentNames
             providerName = binding.name
         }
+        environment.merge(line.environment) { _, configured in configured }
+        injected += line.environment.keys
         let settings = try QuickCommitSettingsJSON.make(extra: extraSettings)
         let resolved = try ProviderCommand.resolve(command: "claude", app: .claude)
         guard let executable = resolved.first, !executable.isEmpty else {
@@ -172,17 +226,16 @@ enum CommitCommand {
     }
 
     private static func runOnce(options: Options, repoRoot: String, groups: [QuickCommitGroup],
-                                providerID: String?) throws -> (QuickCommitResult, String) {
-        var attemptOptions = options
-        attemptOptions.providerID = providerID
-        let plan = try makePlan(options: attemptOptions, repoRoot: repoRoot, groups: groups)
+                                line: CommitLine) throws -> (result: QuickCommitResult, timedOut: Bool) {
+        let plan = try makePlan(options: options, repoRoot: repoRoot, groups: groups, line: line)
         let started = Date()
         let output = try QuickCommitProcess.run(executable: plan.executable, arguments: plan.arguments,
                                                 cwd: repoRoot, environment: plan.environment,
-                                                stdin: plan.prompt, timeout: 180)
+                                                stdin: plan.prompt, timeout: TimeInterval(QuickCommitProcess.attemptSeconds),
+                                                redacting: line.password)
         let result = QuickCommitResultParser.parse(output: output, provider: plan.providerName,
                                                    model: options.model, elapsedMs: elapsed(started))
-        return (result, plan.providerName)
+        return (result, output.timedOut)
     }
 
     private static func failure(_ error: Error, model: String, provider: String,

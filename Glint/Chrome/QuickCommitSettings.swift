@@ -1,8 +1,6 @@
 import AppKit
 import SwiftUI
 
-/// Fork: Settings card for the header Commit button. Kept out of
-/// SettingsView.swift so upstream merges only see the one-line mount.
 struct QuickCommitCard: View {
     @AppStorage(QuickCommitPreferences.modelKey) private var model = QuickCommitPreferences.defaultModel
     @AppStorage(QuickCommitPreferences.providerKey) private var providerSaved = ""
@@ -13,7 +11,7 @@ struct QuickCommitCard: View {
 
     var body: some View {
         SettingsCard("Quick Commit",
-                     footer: "The Commit button next to the git status in the toolbar runs Claude Code in the background with this model: it writes a message per the commit guide and commits, or commits and pushes. The agent session is not touched. It never force-pushes, rebases or resets.") {
+                     footer: "Open Git status in the toolbar to commit or commit and push. Claude Code runs in the background using the cc-line proxy from ~/.claude/settings.json. If the proxy is unavailable, the task stops without a direct connection.") {
             SettingsRow("Model", subtitle: "Haiku is the fastest and cheapest; Sonnet writes slightly tighter messages.") {
                 HStack(spacing: 6) {
                     GlintDropdown(selection: Binding(
@@ -36,7 +34,7 @@ struct QuickCommitCard: View {
                 providerDropdown(selection: $providerSaved, emptyLabel: String(localized: "Claude subscription"))
             }
             SettingsDivider()
-            SettingsRow("Backup provider", subtitle: "Tried once when the first attempt fails, e.g. the subscription hit its limit.") {
+            SettingsRow("Backup provider", subtitle: "Tried once when the first attempt fails, except after a timeout.") {
                 providerDropdown(selection: $backupSaved, emptyLabel: String(localized: "None"))
             }
             if let warning = catalogWarning {
