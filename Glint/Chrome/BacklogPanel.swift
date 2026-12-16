@@ -832,7 +832,11 @@ enum BacklogActions {
     }
 
     static func requestPark(_ item: BacklogItem, backlog: BacklogStore, store: WorkspaceStore) {
-        if !backlog.park(item, in: store) {
+        switch backlog.park(item, in: store) {
+        case .parked: break
+        case .missingSession:
+            showNotice(String(localized: "An Agent pane has no confirmed session ID. The workspace was left open to keep the session running."))
+        case .failed:
             showNotice(String(localized: "Couldn't park this to-do."))
         }
     }

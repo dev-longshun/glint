@@ -2750,6 +2750,7 @@ final class WorkspaceStore: ObservableObject {
         let agentKind = Self.agentKind(forProcessName: name)
         let agentToken = agentKind?.rawValue
         let foregroundIsExit = agentKind == nil && Self.isBenignShellProcessName(name)
+        if view.awaitingInitialAgent(foregroundAgent: agentKind), foregroundIsExit { return nil }
         if agentKind != nil || foregroundIsExit {
             if workspaces[i].panes[key.pane]?.lastAgent != agentToken {
                 workspaces[i].panes[key.pane]?.lastAgent = agentToken
@@ -4619,6 +4620,26 @@ final class WorkspaceStore: ObservableObject {
         archiveWorkspace(id, parkingBacklog: false)
     }
 
+    func prepareBacklogPark(_ id: UUID) -> Bool {
+        guard let index = workspaces.firstIndex(where: { $0.id == id }) else { return true }
+        for paneID in workspaces[index].panes.keys {
+            let key = WorkspacePaneKey(workspace: id, pane: paneID)
+            let view = surfaceViews[key]
+            if let view { _ = captureSurfaceState(for: key, view: view) }
+            guard let pane = workspaces[index].panes[paneID] else { continue }
+            guard let token = pane.lastAgent else {
+                if startPromptWatches[key] != nil,
+                   pendingInitialInput[key] != nil || view?.hasPendingInitialInput == true ||
+                   view?.awaitingInitialAgent(foregroundAgent: nil) == true { return false }
+                continue
+            }
+            guard let view, let kind = PaneAgentKind(rawValue: token), parkedAgentCommand(for: pane) == nil else { continue }
+            guard let session = view.foregroundSessionID(for: kind, codexHome: pane.codexHome) else { return false }
+            workspaces[index].panes[key.pane]?.sessionIds[token] = session
+        }
+        return true
+    }
+
     func parkBacklogWorkspace(_ id: UUID) {
         archiveWorkspace(id, parkingBacklog: true)
     }
@@ -4634,9 +4655,6 @@ final class WorkspaceStore: ObservableObject {
         }
 
         if parkingBacklog {
-            for (key, view) in surfaceViews where key.workspace == id {
-                _ = captureSurfaceState(for: key, view: view)
-            }
             workspaces[idx].isParkedBacklog = true
             pendingInitialInput = pendingInitialInput.filter { $0.key.workspace != id }
             startPromptWatches = startPromptWatches.filter { $0.key.workspace != id }
@@ -4666,6 +4684,15 @@ final class WorkspaceStore: ObservableObject {
     /// Returns whether a saved Agent session could not be identified locally.
     func restoreBacklogWorkspace(_ id: UUID, pairRun: PairRun?) -> Bool {
         guard let index = workspaces.firstIndex(where: { $0.id == id && $0.archived }) else { return false }
+        let codex = PaneAgentKind.codex.rawValue
+        for pane in workspaces[index].panes.values where pane.lastAgent == codex && pane.sessionIds[codex] == nil {
+            guard pane.launchFlags[codex]?.contains("--no-daemon") == true else { continue }
+            let key = WorkspacePaneKey(workspace: id, pane: pane.id)
+            let home = pane.codexHome.map { URL(fileURLWithPath: $0) } ?? CodexHome.default.resolvedURL
+            if let session = CodexTerminalThread.snapshotSessionID(pane: Self.paneHandle(key), home: home) {
+                workspaces[index].panes[pane.id]?.sessionIds[codex] = session
+            }
+        }
         let panes = workspaces[index].panes
         let agents = panes.values.filter { $0.lastAgent != nil }
         for pane in panes.keys { workspaces[index].panes[pane]?.parkedResume = .exactSession }

@@ -88,6 +88,28 @@ struct CodexTerminalThread: Equatable {
     func matches(_ sessionID: String) -> Bool {
         UUID(uuidString: sessionID) != nil && sessionID.lowercased().hasPrefix(prefix)
     }
+
+    static func snapshotSessionID(pane: String, home: URL) -> String? {
+        let directory = home.appendingPathComponent("shell_snapshots")
+        let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]
+        guard let files = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: Array(keys)),
+              files.count <= 512 else { return nil }
+        let marker = Data("export GLINT_PANE_ID=\(pane)\n".utf8)
+        var match: UUID?
+        var remainingBytes = 32 * 1024 * 1024
+        for file in files where file.pathExtension == "sh" {
+            let parts = file.lastPathComponent.split(separator: ".")
+            guard parts.count == 3, let uuid = UUID(uuidString: String(parts[0])), UInt64(parts[1]) != nil else { continue }
+            guard let info = try? file.resourceValues(forKeys: keys), info.isRegularFile == true,
+                  info.isSymbolicLink == false, let size = info.fileSize, size <= remainingBytes,
+                  let data = try? Data(contentsOf: file, options: .mappedIfSafe) else { return nil }
+            remainingBytes -= size
+            guard let start = data.range(of: marker)?.lowerBound, start == 0 || data[start - 1] == 10 else { continue }
+            if let match, match != uuid { return nil }
+            match = uuid
+        }
+        return match?.uuidString.lowercased()
+    }
 }
 
 /// Which CLI agent the pane is running.

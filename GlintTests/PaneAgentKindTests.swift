@@ -17,6 +17,25 @@ final class PaneAgentKindTests: XCTestCase {
         XCTAssertNil(CodexTerminalThread(title: "project | 01a222a1-bd68-71d0-b368-cd51e..."))
     }
 
+    func testCodexSessionSnapshotRequiresUniqueThreadForExactPane() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            .appendingPathComponent("shell_snapshots")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory.deletingLastPathComponent()) }
+        let pane = "11111111-2222-3333-4444-555555555555:0"
+        let session = UUID().uuidString.lowercased()
+        let other = UUID().uuidString.lowercased()
+        let contents = Data("export GLINT_PANE_ID=\(pane)\n".utf8)
+        try contents.write(to: directory.appendingPathComponent("\(session).100.sh"))
+        try contents.write(to: directory.appendingPathComponent("\(session).200.sh"))
+        try Data("export GLINT_PANE_ID=\(pane)1\n".utf8).write(to: directory.appendingPathComponent("\(other).300.sh"))
+        let codexHome = directory.deletingLastPathComponent()
+        XCTAssertEqual(CodexTerminalThread.snapshotSessionID(pane: pane, home: codexHome), session)
+        XCTAssertNil(CodexTerminalThread.snapshotSessionID(pane: "other:0", home: codexHome))
+        try contents.write(to: directory.appendingPathComponent("\(other).400.sh"))
+        XCTAssertNil(CodexTerminalThread.snapshotSessionID(pane: pane, home: codexHome))
+    }
+
     func testCodexProgramStatusCanSpanPTYReads() {
         let parser = CodexProgramStatusStream()
         var states: [CodexProgramStatus] = []

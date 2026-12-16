@@ -10256,6 +10256,17 @@
         }
       }
     },
+    "An Agent pane has no confirmed session ID. The workspace was left open to keep the session running.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有 Agent 窗格还无法确认会话 ID。为保留当前会话，工作区保持打开，待办未搁置。"
+          }
+        }
+      }
+    },
     "Couldn't park this to-do.": {
       "extractionState": "manual",
       "localizations": {

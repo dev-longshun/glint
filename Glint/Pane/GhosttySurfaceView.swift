@@ -102,6 +102,12 @@ final class GhosttySurfaceView: NSView, NSTextInputClient {
     private var pendingInitialInput: String?
     var onFirstSurfaceCreated: (() -> Void)?
     var hasPendingInitialInput: Bool { pendingInitialInput?.isEmpty == false }
+    private var initialCommandDeadline: Date?
+
+    func awaitingInitialAgent(foregroundAgent: PaneAgentKind?) -> Bool {
+        if foregroundAgent != nil { initialCommandDeadline = nil }
+        return initialCommandDeadline.map { $0 > Date() } ?? false
+    }
     /// Fork: the pane's persisted startup command (see `Pane.startupCommand`).
     /// Typed by every surface generation that has no one-shot input of its
     /// own, so a pane reopened after idle-offline runs it again.
@@ -590,6 +596,7 @@ final class GhosttySurfaceView: NSView, NSTextInputClient {
             Unmanaged.passUnretained(self).toOpaque()
         )
         focusUpdateGate.reset()
+        initialCommandDeadline = hasPendingInitialInput ? Date().addingTimeInterval(15) : nil
         pendingInitialInput = nil
         onFirstSurfaceCreated?()
         onFirstSurfaceCreated = nil
@@ -1324,6 +1331,7 @@ final class GhosttySurfaceView: NSView, NSTextInputClient {
 
     /// OSC 133 command end: the shell consumed whatever was typed.
     func noteCommandEndedForIdleTracking() {
+        initialCommandDeadline = nil
         typedSinceCommandEnd = false
     }
 
@@ -1480,16 +1488,19 @@ final class GhosttySurfaceView: NSView, NSTextInputClient {
         return Array(buffer.prefix(min(Int(count), buffer.count)))
     }
 
-    private static func hasListeningTCPSocket(pid: pid_t) -> Bool {
+    private static func fileDescriptors(pid: pid_t) -> ArraySlice<proc_fdinfo> {
         let needed = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, nil, 0)
-        guard needed > 0 else { return false }
+        guard needed > 0 else { return [] }
         let stride = MemoryLayout<proc_fdinfo>.stride
         var fds = [proc_fdinfo](repeating: proc_fdinfo(), count: Int(needed) / stride + 8)
         let used = fds.withUnsafeMutableBytes {
             proc_pidinfo(pid, PROC_PIDLISTFDS, 0, $0.baseAddress, Int32($0.count))
         }
-        guard used > 0 else { return false }
-        for fd in fds.prefix(Int(used) / stride)
+        return fds.prefix(max(0, Int(used)) / stride)
+    }
+
+    private static func hasListeningTCPSocket(pid: pid_t) -> Bool {
+        for fd in fileDescriptors(pid: pid)
         where fd.proc_fdtype == UInt32(PROX_FDTYPE_SOCKET) {
             var info = socket_fdinfo()
             let size = Int32(MemoryLayout<socket_fdinfo>.size)
@@ -1501,6 +1512,57 @@ final class GhosttySurfaceView: NSView, NSTextInputClient {
             }
         }
         return false
+    }
+
+    func foregroundSessionID(for kind: PaneAgentKind, codexHome: String?) -> String? {
+        guard let pid = foregroundProcessID,
+              foregroundProcessName().flatMap(WorkspaceStore.agentKind(named:)) == kind else { return nil }
+        switch kind {
+        case .codex:
+            let home = codexHome.map { URL(fileURLWithPath: $0) } ?? CodexHome.default.resolvedURL
+            return Self.codexSessionID(pid: pid, home: home, thread: liveCodexThread)
+        case .claude:
+            let directory = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude/sessions")
+            return Self.claudeSessionID(pid: pid, directory: directory)
+        default:
+            return nil
+        }
+    }
+
+    static func codexSessionID(pid: pid_t, home: URL, thread: CodexTerminalThread?) -> String? {
+        if let fullID = thread?.fullID { return fullID }
+        let root = home.appendingPathComponent("sessions").resolvingSymlinksInPath().path + "/"
+        var matches = Set<String>()
+        for fd in fileDescriptors(pid: pid) where fd.proc_fdtype == UInt32(PROX_FDTYPE_VNODE) {
+            var info = vnode_fdinfowithpath()
+            let size = Int32(MemoryLayout.size(ofValue: info))
+            guard proc_pidfdinfo(pid, fd.proc_fd, PROC_PIDFDVNODEPATHINFO, &info, size) == size,
+                  info.pfi.fi_openflags & UInt32(FWRITE) != 0 else { continue }
+            let path = withUnsafePointer(to: &info.pvip.vip_path) { ptr in
+                ptr.withMemoryRebound(to: CChar.self, capacity: Int(MAXPATHLEN)) { String(cString: $0) }
+            }
+            guard path.hasSuffix(".jsonl"),
+                  let file = path.split(separator: "/").last, file.hasPrefix("rollout-"),
+                  URL(fileURLWithPath: path).resolvingSymlinksInPath().path.hasPrefix(root) else { continue }
+            let id = String(file.dropLast(6).suffix(36))
+            guard UUID(uuidString: id) != nil, thread?.matches(id) != false else { continue }
+            matches.insert(id)
+        }
+        return matches.count == 1 ? matches.first : nil
+    }
+
+    static func claudeSessionID(pid: pid_t, directory: URL) -> String? {
+        struct Session: Decodable {
+            let pid: pid_t
+            let startedAt: UInt64
+            let sessionId: String
+        }
+        guard let process = bsdInfo(of: pid),
+              let data = try? Data(contentsOf: directory.appendingPathComponent("\(pid).json")),
+              let session = try? JSONDecoder().decode(Session.self, from: data),
+              session.pid == pid, session.startedAt / 1000 >= process.pbi_start_tvsec,
+              UUID(uuidString: session.sessionId) != nil else { return nil }
+        return session.sessionId
     }
 
     private func refreshIdleClock(now: Date = Date(), workspaceIsSelected: Bool = true) {

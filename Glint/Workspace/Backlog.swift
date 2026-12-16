@@ -908,19 +908,24 @@ final class BacklogStore: ObservableObject {
         }
     }
 
-    func park(_ item: BacklogItem, in store: WorkspaceStore) -> Bool {
+    enum ParkResult: Equatable { case parked, missingSession, failed }
+
+    func park(_ item: BacklogItem, in store: WorkspaceStore) -> ParkResult {
         let fresh = Self.read(item.url)
-        guard fresh.problem == nil, !fresh.status.isClosed, fresh.status != .parked else { return false }
+        guard fresh.problem == nil, !fresh.status.isClosed, fresh.status != .parked else { return .failed }
+        if let id = fresh.workspace, fresh.status.holdsWorkspace, !store.prepareBacklogPark(id) {
+            return .missingSession
+        }
         // Keep the original link and start time. Closing only after the write
         // succeeds leaves the running terminal alone if the file can't be saved.
         guard rewrite(fresh, { text in
             var text = try BacklogDocument.setField(text, "status", BacklogStatus.parked.rawValue)
             if fresh.verifying != nil { text = try BacklogDocument.setField(text, "verifying", "") }
             return fresh.reported == nil ? text : try BacklogDocument.setField(text, "reported", "")
-        }) else { return false }
+        }) else { return .failed }
         if let id = fresh.workspace, fresh.status.holdsWorkspace { store.parkBacklogWorkspace(id) }
         PairRegistry.shared.invalidate()
-        return true
+        return .parked
     }
 
     enum UnparkResult: Equatable {
