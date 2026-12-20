@@ -600,7 +600,9 @@ struct ToolbarHeader: View {
         // traffic lights at all.
         .padding(.leading, store.sidebarCollapsed && !isFullscreen ? 78 : 12)
         .padding(.trailing, 14)
-        .frame(height: 52)
+        // The truncated name can round up by a fraction of a point. Keep the
+        // header inside the terminal's proposed width beside the side panel.
+        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 52, maxHeight: 52)
         // Invisible drag strip across the whole header: buttons and tabs
         // still win the click (they sit above), but every empty stretch —
         // including the gaps between floating islands — drags the window.
