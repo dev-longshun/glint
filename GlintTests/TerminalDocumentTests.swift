@@ -77,7 +77,19 @@ final class TerminalDocumentTests: XCTestCase {
         let view = store.surfaceView(workspaceID: workspace.id, paneID: pane, cwd: root.path)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 420),
                               styleMask: .borderless, backing: .buffered, defer: false)
-        window.contentView = view
+        // Reproduce a host thread with SIGHUP blocked. Ghostty must still be
+        // able to stop the PTY at teardown without changing the host's mask.
+        do {
+            var hup: sigset_t = 0
+            sigaddset(&hup, SIGHUP)
+            var previous: sigset_t = 0
+            XCTAssertEqual(pthread_sigmask(SIG_BLOCK, &hup, &previous), 0)
+            defer { pthread_sigmask(SIG_SETMASK, &previous, nil) }
+            window.contentView = view
+            var current: sigset_t = 0
+            XCTAssertEqual(pthread_sigmask(SIG_SETMASK, nil, &current), 0)
+            XCTAssertEqual(sigismember(&current, SIGHUP), 1)
+        }
         defer { window.contentView = nil }
         let surface = try XCTUnwrap(view.surface)
         let grid = ghostty_surface_size(surface)

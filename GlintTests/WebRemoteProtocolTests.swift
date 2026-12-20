@@ -8,6 +8,14 @@ import XCTest
 final class WebRemoteProtocolTests: XCTestCase {
     @MainActor
     func testWebRemoteWakeSnapshotsPendingHistoryAtBrowserSize() throws {
+        let sentinel = "WEB_REMOTE_OFFLINE_HISTORY_SENTINEL"
+        try checkWakeSnapshot(prefixLength: 180, sentinel: sentinel)
+        // A full row must fit even if the shell has already printed its prompt.
+        try checkWakeSnapshot(prefixLength: 240 - sentinel.count, sentinel: sentinel)
+    }
+
+    @MainActor
+    private func checkWakeSnapshot(prefixLength: Int, sentinel: String) throws {
         let paneKey = "\(UUID().uuidString):0"
         let archiveID = ScrollbackArchive.fileID(forPaneKey: paneKey)
         let support = try XCTUnwrap(SupportDir.url)
@@ -16,8 +24,7 @@ final class WebRemoteProtocolTests: XCTestCase {
         try FileManager.default.createDirectory(at: archiveDir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: archive) }
 
-        let sentinel = "WEB_REMOTE_OFFLINE_HISTORY_SENTINEL"
-        let history = String(repeating: "W", count: 180) + sentinel
+        let history = String(repeating: "W", count: prefixLength) + sentinel
         let historyData = Data(history.utf8)
         try historyData.write(to: archive, options: [.atomic])
         XCTAssertEqual(ScrollbackArchive.read(id: archiveID), historyData)

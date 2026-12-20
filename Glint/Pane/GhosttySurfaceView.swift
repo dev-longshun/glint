@@ -581,6 +581,13 @@ final class GhosttySurfaceView: NSView, NSTextInputClient {
                 cfg.env_vars = base
                 cfg.env_var_count = buf.count
             }
+            // Ghostty's I/O thread and login child inherit this thread's mask.
+            // A blocked SIGHUP leaves surface_free waiting for login forever.
+            var hup: sigset_t = 0
+            sigaddset(&hup, SIGHUP)
+            var previous: sigset_t = 0
+            let changed = pthread_sigmask(SIG_UNBLOCK, &hup, &previous) == 0
+            defer { if changed { pthread_sigmask(SIG_SETMASK, &previous, nil) } }
             return ghostty_surface_new(app, &cfg)
         }
         guard let s else {
@@ -660,6 +667,11 @@ final class GhosttySurfaceView: NSView, NSTextInputClient {
         // start under the previous line's end (staircase).
         text = text.replacingOccurrences(of: "\r\n", with: "\n")
                    .replacingOccurrences(of: "\n", with: "\r\n")
+        // A prompt may already occupy part of the row by the time the browser
+        // grid settles. Appending there would wrap even a line that fits exactly.
+        if !pendingWebRemoteSnapshotWaiters.isEmpty, let cursor = gridCursor(s), cursor.column > 0 {
+            text = "\r\n" + text
+        }
         let payload = text + "\u{1b}[0m\r\n\u{1b}[2m"
             + Self.restoreMarkerText + "\u{1b}[0m\r\n"
         // process_output renders bytes as child output (history), NOT as input —
@@ -1293,7 +1305,7 @@ final class GhosttySurfaceView: NSView, NSTextInputClient {
         // export's cursor flag (mode-visible AND in-viewport) tells them
         // apart; a hidden/off-screen cursor errs toward protection.
         guard ghostty_surface_select_cursor_line(s) else {
-            return cursorIsInViewport(s) ? false : nil
+            return gridCursor(s)?.visible == true ? false : nil
         }
         defer { _ = ghostty_surface_clear_selection(s) }
 
@@ -1313,20 +1325,21 @@ final class GhosttySurfaceView: NSView, NSTextInputClient {
     /// The grid export's cursor `visible` flag is mode-visible AND
     /// in-viewport, which is exactly the disambiguation
     /// `promptHasUnsubmittedInput` needs. 0 scrollback lines keeps the
-    /// export to the viewport; this only runs for panes already past their
-    /// idle timeout.
+    /// export to the viewport.
     private struct RenderGridCursorProbe: Decodable {
-        struct Cursor: Decodable { let visible: Bool }
+        struct Cursor: Decodable {
+            let visible: Bool
+            let column: Int
+        }
         let cursor: Cursor
     }
 
-    private func cursorIsInViewport(_ s: ghostty_surface_t) -> Bool {
+    private func gridCursor(_ s: ghostty_surface_t) -> RenderGridCursorProbe.Cursor? {
         let json = ghostty_surface_render_grid_json(s, "", 0, 0, 0)
         defer { ghostty_string_free(json) }
-        guard let ptr = json.ptr, json.len > 0 else { return false }
+        guard let ptr = json.ptr, json.len > 0 else { return nil }
         let data = Data(bytes: ptr, count: Int(json.len))
-        let probe = try? JSONDecoder().decode(RenderGridCursorProbe.self, from: data)
-        return probe?.cursor.visible ?? false
+        return try? JSONDecoder().decode(RenderGridCursorProbe.self, from: data).cursor
     }
 
     /// OSC 133 command end: the shell consumed whatever was typed.
