@@ -394,7 +394,7 @@ extension Workspace {
 /// as `resume_*` lines in the to-do file; the command itself is rebuilt (and
 /// its pieces re-validated) by `PaneAgentKind.restoreCommand` at restore time,
 /// never read back from the file as a shell line.
-struct BacklogResume: Equatable {
+struct BacklogResume: Codable, Equatable {
     var agent: String
     var session: String
     var cwd: String
@@ -797,7 +797,7 @@ final class BacklogStore: ObservableObject {
 
     func reload() { load(markdownFiles()) }
 
-    private static func read(_ url: URL) -> BacklogItem {
+    nonisolated private static func read(_ url: URL) -> BacklogItem {
         guard let text = try? String(contentsOf: url, encoding: .utf8) else {
             return BacklogItem(url: url, number: nil, title: url.lastPathComponent,
                                status: .todo, problem: String(localized: "Not a UTF-8 text file"))
@@ -919,7 +919,7 @@ final class BacklogStore: ObservableObject {
 
     @discardableResult
     func setStatus(_ item: BacklogItem, _ status: BacklogStatus, now: Date = Date()) -> Bool {
-        if status.isClosed { return close(item, as: status) }
+        if status.isClosed { return close(item, as: status, now: now) }
         NSLog("%@", "📖 [BacklogStore.setStatus] id=\(item.id) \(item.status.rawValue) → \(status.rawValue) 文件里的象限=\(self.item(id: item.id)?.quadrant?.rawValue ?? "nil") 已知象限=\(knownPlacement[item.id]?.quadrant?.rawValue ?? "nil")")
         return rewrite(item) { text in
             var text = try BacklogDocument.setField(text, "status", status.rawValue)
@@ -1065,7 +1065,7 @@ final class BacklogStore: ObservableObject {
         }) else {
             return false
         }
-        let moved = (try? Self.move(item.url, into: doneDirectory)) != nil
+        let moved = (try? Self.move(item.url, into: doneDirectory, closedAt: now)) != nil
         PairRegistry.shared.invalidate()
         reload()
         return moved
@@ -1073,7 +1073,7 @@ final class BacklogStore: ObservableObject {
 
     /// Move into `folder` under the same name, or `name-2.md`, `-3`… when
     /// taken.
-    nonisolated static func move(_ url: URL, into folder: URL) throws {
+    nonisolated static func move(_ url: URL, into folder: URL, closedAt: Date) throws {
         let fm = FileManager.default
         try fm.createDirectory(at: folder, withIntermediateDirectories: true)
         var target = folder.appendingPathComponent(url.lastPathComponent)
@@ -1084,6 +1084,10 @@ final class BacklogStore: ObservableObject {
             n += 1
         }
         try fm.moveItem(at: url, to: target)
+        let item = read(target)
+        if item.status == .done {
+            BacklogHistory.Entry(done: item, at: closedAt).save(in: url.deletingLastPathComponent())
+        }
     }
 
     // MARK: Adding

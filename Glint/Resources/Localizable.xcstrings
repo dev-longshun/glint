@@ -10113,24 +10113,57 @@
         }
       }
     },
-    "Recently finished · click to get back into the conversation": {
+    "Recently closed · click to reopen": {
       "extractionState": "manual",
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "最近完成 · 点一下回到当时的会话"
+            "value": "最近关闭 · 点一下重新打开"
           }
         }
       }
     },
-    "Nothing finished yet.": {
+    "No history yet.": {
       "extractionState": "manual",
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "还没有完成的任务。"
+            "value": "还没有历史记录。"
+          }
+        }
+      }
+    },
+    "Reopen": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重新打开"
+          }
+        }
+      }
+    },
+    "Reopen folder": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重开目录"
+          }
+        }
+      }
+    },
+    "Closed directly": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "直接关闭"
           }
         }
       }

@@ -1,15 +1,11 @@
 import AppKit
 import SwiftUI
 
-/// Fork: the right panel's History page. The most recently finished to-dos
-/// (newest first), so a task closed too early can be found again: one click
-/// goes back to its workspace when that is still open, or reopens its agent
-/// conversation (`claude --resume …`) in a new workspace. Same TUI look as the
-/// other pages. Mounted from ContentView only.
 struct HistoryPanel: View {
     @EnvironmentObject var store: WorkspaceStore
     @ObservedObject private var backlog = BacklogStore.shared
-    @State private var items: [BacklogItem] = []
+    @State private var items: [BacklogHistory.Entry] = []
+    @State private var request = UUID()
     @State private var notice: String?
 
     var body: some View {
@@ -21,8 +17,8 @@ struct HistoryPanel: View {
                     Spacer()
                     TUIButton(verbatim: "✕", help: "Hide Panel") { SidePanel.close() }
                 }
-                Text(notice.map { "✓ \($0)" } ?? String(localized: "Recently finished · click to get back into the conversation"))
-                    .foregroundStyle(notice == nil ? TUIStyle.dim : TUIStyle.ansi(10))
+                Text(notice ?? String(localized: "Recently closed · click to reopen"))
+                    .foregroundStyle(notice == nil ? TUIStyle.dim : TUIStyle.ansi(11))
                     .lineLimit(2)
             }
             .padding(.horizontal, 12)
@@ -30,7 +26,7 @@ struct HistoryPanel: View {
             .padding(.bottom, 9)
             TUIRule()
             if items.isEmpty {
-                Text("Nothing finished yet.")
+                Text("No history yet.")
                     .foregroundStyle(TUIStyle.dim)
                     .padding(12)
                 Spacer(minLength: 0)
@@ -49,51 +45,67 @@ struct HistoryPanel: View {
         .background(Theme.bgPane.opacity(store.terminalOpacity))
         .background(NoDragSurface())
         .environment(\.tuiStyle, tui)
-        .onAppear(perform: reload)
-        // Closing a to-do reloads the live list; the done/ folder changed with it.
+        .onAppear {
+            backlog.startWatching()
+            reload()
+        }
+        .onDisappear { backlog.stopWatching() }
         .onChange(of: backlog.items) { reload() }
+        .onChange(of: store.workspaces.map(\.id)) { reload() }
         .onChange(of: store.workspaces.filter(\.archived).map(\.id)) { reload() }
     }
 
     private func reload() {
         let directory = backlog.directory
-        var archived: [UUID: BacklogResume] = [:]
-        for workspace in store.workspaces where workspace.archived && !workspace.isParkedBacklog {
-            archived[workspace.id] = workspace.backlogResume
-        }
-        DispatchQueue.global(qos: .userInitiated).async { [archived] in
-            let loaded = BacklogHistory().recover(BacklogStore.recentlyDone(in: directory), archived: archived)
-            DispatchQueue.main.async { if loaded != items { items = loaded } }
+        let active = backlog.items
+        let workspaces = store.workspaces
+        let token = UUID()
+        request = token
+        BacklogHistory.queue.async {
+            let loaded = BacklogHistory().load(in: directory, active: active, workspaces: workspaces)
+            DispatchQueue.main.async { if request == token { items = loaded } }
         }
     }
 
-    private func liveWorkspace(_ item: BacklogItem) -> Workspace? {
-        guard let id = item.workspace else { return nil }
-        return store.workspaces.first { $0.id == id && !$0.archived }
+    private func label(_ reason: BacklogHistory.Entry.Reason) -> LocalizedStringKey {
+        switch reason {
+        case .done: return "Done"
+        case .archived: return "Archive"
+        case .closed: return "Closed directly"
+        }
     }
 
-    private func row(_ item: BacklogItem) -> some View {
-        let live = liveWorkspace(item)
-        let canOpen = live != nil || item.resume != nil
-        return Button { open(item, live: live) } label: {
+    private func row(_ item: BacklogHistory.Entry) -> some View {
+        let workspace = store.historyWorkspace(for: item)
+        let folderOnly = item.reason != .done && item.project != nil && item.resumeProblem == nil
+        let canOpen = workspace != nil || item.resume != nil || folderOnly
+        return Button { open(item) } label: {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(verbatim: item.number.map { "#\($0)" } ?? "")
-                        .foregroundStyle(TUIStyle.dim)
+                    Text(label(item.reason))
+                        .foregroundStyle(item.reason == .done ? TUIStyle.ansi(10) : TUIStyle.link)
+                        .fixedSize()
+                    if let number = item.number {
+                        Text(verbatim: "#\(number)").foregroundStyle(TUIStyle.dim)
+                    }
                     Text(verbatim: item.title).lineLimit(2)
                 }
                 HStack(spacing: 6) {
-                    Text(verbatim: [item.project.map { ($0 as NSString).lastPathComponent }, item.closed]
+                    Text(verbatim: [item.closedAt.map(BacklogStore.minuteString), item.project.map { ($0 as NSString).lastPathComponent }]
                         .compactMap { $0 }.joined(separator: " · "))
                         .foregroundStyle(TUIStyle.dim)
                         .lineLimit(1)
                     Spacer(minLength: 0)
-                    if live != nil {
+                    if workspace?.archived == false {
                         Text("Workspace open").foregroundStyle(TUIStyle.ansi(10))
                     } else if let resume = item.resume {
                         Text(verbatim: "↺ \(resume.agent)").foregroundStyle(TUIStyle.link)
                     } else if item.resumeProblem != nil {
                         Text("Provider unavailable").foregroundStyle(TUIStyle.ansi(11))
+                    } else if workspace != nil {
+                        Text("Unarchive").foregroundStyle(TUIStyle.link)
+                    } else if folderOnly {
+                        Text("Reopen folder").foregroundStyle(TUIStyle.link)
                     } else {
                         Text("No saved session").foregroundStyle(TUIStyle.dimmer)
                     }
@@ -107,21 +119,19 @@ struct HistoryPanel: View {
         .buttonStyle(.plain)
         .opacity(canOpen ? 1 : 0.6)
         .contextMenu {
-            if canOpen { Button("Resume Conversation") { open(item, live: live) } }
-            Button("Show in Finder") { RecapStore.reveal(item.url) }
+            if canOpen { Button("Reopen") { open(item) } }
+            if let file = item.file { Button("Show in Finder") { RecapStore.reveal(file) } }
         }
     }
 
-    private func open(_ item: BacklogItem, live: Workspace?) {
-        if let live {
-            store.revealWorkspaceInMainWindow(live.id)
-        } else if let resume = item.resume {
-            let name = item.workspaceName
-            if !store.reopenClosedBacklog(resume, name: name) {
-                flash(String(localized: "Couldn't reopen the conversation. Is the project folder still there?"))
-            }
+    private func open(_ item: BacklogHistory.Entry) {
+        guard !store.openHistory(item) else { return }
+        if let problem = item.resumeProblem {
+            flash(problem)
+        } else if item.resume == nil && (item.reason == .done || item.project == nil) {
+            flash(String(localized: "No saved session"))
         } else {
-            flash(item.resumeProblem ?? String(localized: "This to-do was closed without a saved session."))
+            flash(String(localized: "Couldn't reopen the conversation. Is the project folder still there?"))
         }
     }
 

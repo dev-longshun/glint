@@ -65,7 +65,7 @@ final class AssistantWorkspaceTests: XCTestCase {
     func testAssistantIsPinnedOutsideNumberingAndComesBack() throws {
         try withAssistantEnabled {
             let dir = try directory()
-            let store = WorkspaceStore(activity: PaneActivityStore())
+            let store = WorkspaceStore(activity: PaneActivityStore(), backlog: BacklogStore(directory: dir))
             let first = Workspace.fresh(name: "One", accentHex: "5E5CE6", symbol: "1")
             let second = Workspace.fresh(name: "Two", accentHex: "5E5CE6", symbol: "2")
             store.workspaces = [first, second]
@@ -107,7 +107,7 @@ final class AssistantWorkspaceTests: XCTestCase {
     func testTelegramAssistantIsPinnedBelowAssistant() throws {
         try withAssistantEnabled {
             let dir = try directory()
-            let store = WorkspaceStore(activity: PaneActivityStore())
+            let store = WorkspaceStore(activity: PaneActivityStore(), backlog: BacklogStore(directory: dir))
             let first = Workspace.fresh(name: "One", accentHex: "5E5CE6", symbol: "1")
             var telegram = Workspace.fresh(name: "Assistant · TG", accentHex: "5E5CE6", symbol: "T")
             let pane = try XCTUnwrap(telegram.selectedTab?.focusedPane)

@@ -72,6 +72,9 @@ final class BacklogResumeTests: XCTestCase {
             if close { backlog.markDoneAndCloseWorkspace(item, in: store) }
             else { XCTAssertTrue(backlog.markDone(item)) }
             let resume = try XCTUnwrap(BacklogStore.recentlyDone(in: root).first?.resume)
+            let events = BacklogHistory.Entry.read(in: root)
+            XCTAssertEqual(events.map(\.reason), [.done])
+            XCTAssertEqual(events.first?.resume, resume)
             XCTAssertEqual(resume.provider, binding)
             XCTAssertEqual(resume.session, session)
             XCTAssertTrue(store.reopenClosedBacklog(resume, name: "restored"))
@@ -122,6 +125,139 @@ final class BacklogResumeTests: XCTestCase {
         XCTAssertTrue(store.workspaces.contains { $0.id == id })
         XCTAssertEqual(backlog.items.first?.status, .doing)
         XCTAssertNotNil(backlog.notice)
+        XCTAssertTrue(BacklogHistory.Entry.read(in: root).isEmpty)
+    }
+
+    @MainActor
+    func testArchiveThenDeleteKeepsBothConversationsAndReusesTheRightPane() throws {
+        let root = try directory()
+        let backlog = BacklogStore(directory: root)
+        let store = WorkspaceStore(activity: PaneActivityStore(), backlog: backlog)
+        let history = BacklogHistory(codexHome: root, claudeProjects: root)
+        let created = try store.controlCreateWorkspace(cwd: root.path, name: "No to-do", provider: binding).get()
+        let id = created.workspace
+        let pane = PaneID(value: 0)
+        let index = try XCTUnwrap(store.workspaces.firstIndex { $0.id == id })
+        let first = UUID().uuidString
+        store.workspaces[index].panes[pane]?.lastAgent = "codex"
+        store.workspaces[index].panes[pane]?.sessionIds["codex"] = first
+        store.workspaces[index].panes[pane]?.launchFlags["codex"] = ["--no-daemon"]
+        store.workspaces[index].panes[pane]?.codexHome = root.path
+        store.archiveWorkspace(id)
+        store.archiveWorkspace(id)
+        let archived = history.load(in: root, active: [], workspaces: store.workspaces.filter { $0.id == id })
+        XCTAssertEqual(archived.map(\.reason), [.archived])
+        let entry = try XCTUnwrap(archived.first)
+        XCTAssertEqual(entry.title, "No to-do")
+        XCTAssertTrue(store.openHistory(entry))
+        XCTAssertEqual(store.selectedWorkspaceID, id)
+        XCTAssertFalse(store.workspaces[index].archived)
+        XCTAssertTrue(try XCTUnwrap(store.initialCommand(for: .init(workspace: id, pane: pane))).contains(first))
+
+        let second = UUID().uuidString
+        store.workspaces[index].panes[pane]?.sessionIds["codex"] = second
+        XCTAssertNil(store.historyWorkspace(for: entry))
+        store.deleteWorkspace(id, confirm: false)
+        let events = history.load(in: root, active: [], workspaces: [])
+        XCTAssertEqual(events.map(\.reason), [.closed, .archived])
+        XCTAssertEqual(events.compactMap { $0.resume?.session }, [second, first])
+        XCTAssertEqual(Set(events.map(\.id)).count, 2)
+        XCTAssertTrue(store.openHistory(entry))
+        let restored = try XCTUnwrap(store.selectedWorkspace)
+        XCTAssertNotEqual(restored.id, id)
+        XCTAssertEqual(restored.backlogResume, entry.resume)
+        XCTAssertEqual(restored.backlogResume?.provider, binding)
+        XCTAssertTrue(store.openHistory(entry))
+        XCTAssertEqual(store.selectedWorkspaceID, restored.id)
+    }
+
+    @MainActor
+    func testDirectCloseKeepsTaskAndExitedSessionEvenAfterCardIsReassigned() throws {
+        let root = try directory()
+        let backlog = BacklogStore(directory: root)
+        let store = WorkspaceStore(activity: PaneActivityStore(), backlog: backlog)
+        let created = try store.controlCreateWorkspace(cwd: root.path, name: "demo").get()
+        let text = try BacklogDocument.setField(sample, "workspace", created.workspace.uuidString)
+        let url = root.appendingPathComponent("007-demo.md")
+        try Data(text.utf8).write(to: url)
+        let resume = BacklogResume(agent: "claude", session: UUID().uuidString, cwd: root.path)
+        backlog.saveSession(resume, workspace: created.workspace)
+        store.deleteWorkspace(created.workspace, confirm: false)
+        XCTAssertEqual(backlog.items.first?.status, .doing)
+        try Data(sample.utf8).write(to: url)
+        backlog.reload()
+        let history = BacklogHistory(codexHome: root, claudeProjects: root)
+        let events = history.load(in: root, active: backlog.items, workspaces: [])
+        XCTAssertEqual(events.map(\.reason), [.closed])
+        XCTAssertEqual(events.first?.number, 7)
+        XCTAssertEqual(events.first?.resume, resume)
+        XCTAssertTrue(store.openHistory(try XCTUnwrap(events.first)))
+        XCTAssertEqual(store.selectedWorkspace?.backlogResume, resume)
+    }
+
+    @MainActor
+    func testCompletedHistorySurvivesMoveBackToInProgressAndSortsByCloseInstant() throws {
+        let root = try directory()
+        let backlog = BacklogStore(directory: root)
+        let history = BacklogHistory(codexHome: root, claudeProjects: root)
+        let now = Date(timeIntervalSince1970: 1_797_000_000)
+        let url = root.appendingPathComponent("007-demo.md")
+        for seconds in [1.0, 2.0] {
+            let resume = BacklogResume(agent: "claude", session: UUID().uuidString, cwd: root.path)
+            try Data(resume.writing(to: sample).utf8).write(to: url, options: .atomic)
+            backlog.reload()
+            let item = try XCTUnwrap(backlog.items.first)
+            XCTAssertTrue(backlog.close(item, as: .done, now: now.addingTimeInterval(seconds)))
+            let done = backlog.doneDirectory.appendingPathComponent(item.id)
+            try FileManager.default.moveItem(at: done, to: url)
+            try Data(sample.utf8).write(to: url, options: .atomic)
+            backlog.reload()
+            let events = history.load(in: root, active: backlog.items, workspaces: [])
+            XCTAssertEqual(events.first?.resume, resume)
+            XCTAssertEqual(events.first?.closedAt, now.addingTimeInterval(seconds))
+            XCTAssertEqual(events.count, Int(seconds))
+        }
+    }
+
+    @MainActor
+    func testLegacyHistoryIsImportedOnceAndParkingIsNotAnArchive() throws {
+        let root = try directory()
+        let backlog = BacklogStore(directory: root)
+        let history = BacklogHistory(codexHome: root, claudeProjects: root)
+        let resume = BacklogResume(agent: "claude", session: UUID().uuidString, cwd: root.path)
+        let url = backlog.doneDirectory.appendingPathComponent("007-demo.md")
+        try FileManager.default.createDirectory(at: backlog.doneDirectory, withIntermediateDirectories: true)
+        var text = try BacklogDocument.setField(sample, "status", "完成")
+        text = try BacklogDocument.setField(text, "closed", "2026-12-19 12:34")
+        try Data(resume.writing(to: text).utf8).write(to: url)
+        var old = Workspace.fresh(name: "old", accentHex: "5E5CE6", symbol: "1")
+        old.archived = true
+        var parked = Workspace.fresh(name: "parked", accentHex: "5E5CE6", symbol: "2")
+        parked.archived = true
+        parked.isParkedBacklog = true
+        let events = history.load(in: root, active: [], workspaces: [old, parked])
+        XCTAssertEqual(events.map(\.reason), [.done, .archived])
+        XCTAssertEqual(events.first?.resume, resume)
+        XCTAssertEqual(history.load(in: root, active: [], workspaces: [old, parked]), events)
+        try FileManager.default.moveItem(at: url, to: root.appendingPathComponent(url.lastPathComponent))
+        XCTAssertEqual(history.load(in: root, active: [], workspaces: []), events)
+    }
+
+    @MainActor
+    func testRejectedArchiveCreatesNoHistoryAndDeletedShellReopensItsFolder() throws {
+        let root = try directory()
+        let store = WorkspaceStore(activity: PaneActivityStore(), backlog: BacklogStore(directory: root))
+        let created = try store.controlCreateWorkspace(cwd: root.path, name: "shell").get()
+        store.workspaces = [try XCTUnwrap(store.selectedWorkspace)]
+        store.archiveWorkspace(created.workspace)
+        XCTAssertTrue(BacklogHistory.Entry.read(in: root).isEmpty)
+        store.deleteWorkspace(created.workspace, confirm: false)
+        let entry = try XCTUnwrap(BacklogHistory.Entry.read(in: root).first)
+        XCTAssertEqual(entry.reason, .closed)
+        XCTAssertNil(entry.resume)
+        XCTAssertTrue(store.openHistory(entry))
+        XCTAssertEqual(store.selectedWorkspace?.displayName, "shell")
+        XCTAssertEqual(store.selectedWorkspace?.panes.values.first?.workingDirectory, entry.project)
     }
 
     func testLegacyClaudeRequiresUniqueFirstMessageDirectoryAndLaunchTime() throws {
@@ -191,6 +327,11 @@ final class BacklogResumeTests: XCTestCase {
         task.prompt = "edited"
         XCTAssertEqual(history.recover([task]).first?.resume?.provider, match.provider)
         history.providerBinding = { _ in throw TaskProviderError.missing }
+        BacklogHistory.Entry(done: task, at: now).save(in: root)
+        let unresolved = try XCTUnwrap(history.load(in: root, active: [], workspaces: []).first)
+        XCTAssertNil(unresolved.resume)
+        XCTAssertNotNil(unresolved.resumeProblem)
+        XCTAssertEqual(BacklogHistory.Entry.read(in: root).first?.resume?.session, id)
         let missing = history.recover([task])[0]
         XCTAssertNil(missing.resume)
         XCTAssertNotNil(missing.resumeProblem)

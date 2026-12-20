@@ -1,8 +1,7 @@
 import Foundation
 import SQLite3
 
-/// Read-only recovery for tasks finished before History saved a complete resume.
-/// Called on the History loader's background queue, never during agent hooks.
+/// Close events outlive the workspace and any later edits to its to-do.
 struct BacklogHistory {
     var codexHome = CodexHome.default.resolvedURL
     var claudeProjects = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude/projects")
@@ -12,6 +11,177 @@ struct BacklogHistory {
         let matches = catalog.providers.filter { TaskProviderBinding.codexProviderName(id: $0.id) == name }
         guard matches.count == 1 else { throw TaskProviderError.missing }
         return try TaskProviders.binding(app: .codex, id: matches[0].id)
+    }
+
+    struct Entry: Codable, Identifiable, Equatable {
+        enum Reason: String, Codable { case done, archived, closed }
+
+        let id: UUID
+        let reason: Reason
+        let closedAt: Date?
+        let workspace: UUID?
+        let name: String
+        var file: URL?
+        var number: Int?
+        var title: String
+        var project: String?
+        var resume: BacklogResume?
+        var resumeProblem: String?
+
+        init(done item: BacklogItem, at date: Date?) {
+            id = UUID()
+            reason = .done
+            closedAt = date
+            workspace = item.workspace
+            name = item.workspaceName
+            file = item.url
+            number = item.number
+            title = item.title
+            project = item.project
+            resume = item.resume
+            resumeProblem = item.resumeProblem
+        }
+
+        init(_ ws: Workspace, reason: Reason, at date: Date?, item: BacklogItem?, resume: BacklogResume?) {
+            id = UUID()
+            self.reason = reason
+            closedAt = date
+            workspace = ws.id
+            name = ws.displayName
+            file = item?.url
+            number = item?.number
+            title = item?.title ?? name
+            project = item?.project ?? resume?.cwd ?? ws.selectedTab.flatMap { ws.panes[$0.focusedPane]?.workingDirectory }
+            self.resume = resume ?? item?.resume
+            if self.resume == nil { resumeProblem = item?.resumeProblem }
+        }
+
+        private static func folder(in directory: URL) -> URL {
+            #if DEBUG
+            directory.appendingPathComponent(".history-dev", isDirectory: true)
+            #else
+            directory.appendingPathComponent(".history", isDirectory: true)
+            #endif
+        }
+
+        // The control socket and UI can finish tasks concurrently. An atomic file
+        // per close avoids read/modify/write races and isolates damaged entries.
+        func save(in directory: URL) {
+            let folder = Self.folder(in: directory)
+            do {
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                let url = folder.appendingPathComponent(id.uuidString + ".json")
+                try JSONEncoder().encode(self).write(to: url, options: .atomic)
+            } catch {
+                NSLog("[glint] could not save workspace history: %@", error.localizedDescription)
+            }
+        }
+
+        static func read(in directory: URL) -> [Entry] {
+            let files = (try? FileManager.default.contentsOfDirectory(at: folder(in: directory),
+                includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
+            let decoder = JSONDecoder()
+            return files.compactMap { file in
+                guard file.pathExtension == "json", let data = try? Data(contentsOf: file) else { return nil }
+                return try? decoder.decode(Entry.self, from: data)
+            }
+        }
+    }
+
+    /// Serialize imports so two refreshes cannot both import the same pre-history task.
+    static let queue = DispatchQueue(label: "glint.history", qos: .userInitiated)
+
+    func load(in directory: URL, active: [BacklogItem], workspaces: [Workspace]) -> [Entry] {
+        let done = BacklogStore.recentlyDone(in: directory, limit: .max)
+        var entries = Entry.read(in: directory)
+        let archives = workspaces.filter { $0.archived && !$0.isParkedBacklog }
+        var archived: [UUID: BacklogResume] = [:]
+        for ws in archives { archived[ws.id] = ws.backlogResume }
+
+        // A card can move back out of done/ while retaining its original closed stamp.
+        let reopened = active.filter { item in
+            guard let closed = item.closed else { return false }
+            return (item.started ?? "") <= closed
+        }
+        var recorded = Set(entries.filter { $0.reason == .done }.compactMap { $0.file?.lastPathComponent })
+        let recordedArchives = Set(entries.filter { $0.reason == .archived }.compactMap(\.workspace))
+        let previousCount = entries.count
+        for item in done + reopened where recorded.insert(item.id).inserted {
+            entries.append(Entry(done: item, at: BacklogStore.parseStamp(item.closed)?.date))
+        }
+        // Old archives have no timestamp. Keep them below dated events.
+        let tasks = active + done
+        for ws in archives where !recordedArchives.contains(ws.id) {
+            entries.append(Entry(ws, reason: .archived, at: nil, item: tasks.first { $0.workspace == ws.id },
+                                 resume: archived[ws.id]))
+        }
+
+        let snapshots = entries
+        resolve(&entries, tasks: tasks, archived: archived, directory: directory)
+        // A provider lookup failure is transient; preserve the original thread
+        // on disk so the next load can retry without using the default provider.
+        for i in entries.indices {
+            if i >= previousCount {
+                (entries[i].resumeProblem == nil ? entries[i] : snapshots[i]).save(in: directory)
+            } else if entries[i].resume != nil && entries[i].resume != snapshots[i].resume {
+                entries[i].save(in: directory)
+            }
+        }
+        return entries.sorted {
+            ($0.closedAt ?? .distantPast, $0.number ?? 0) > ($1.closedAt ?? .distantPast, $1.number ?? 0)
+        }
+    }
+
+    private func resolve(_ entries: inout [Entry], tasks: [BacklogItem], archived: [UUID: BacklogResume], directory: URL) {
+        // Match by workspace across file moves, not just by task number: starting
+        // a card again can assign it to an entirely different conversation.
+        var byWorkspace: [UUID: BacklogItem] = [:]
+        var byFile: [String: BacklogItem] = [:]
+        for item in tasks {
+            if let id = item.workspace { byWorkspace[id] = item }
+            byFile[item.id] = item
+        }
+        var requests: [BacklogItem] = []
+        var targets: [[Int]] = []
+        var missing: [URL: Int] = [:]
+        for i in entries.indices {
+            let entry = entries[i]
+            let task: BacklogItem?
+            if let id = entry.workspace {
+                task = byWorkspace[id]
+            } else {
+                task = entry.file.flatMap { byFile[$0.lastPathComponent] }.flatMap { $0.workspace == nil ? $0 : nil }
+            }
+            if let task {
+                entries[i].file = task.url
+                if entry.number == nil {
+                    entries[i].number = task.number
+                    entries[i].title = task.title
+                }
+            }
+            guard entry.resumeProblem == nil else { continue }
+            if let saved = entry.resume {
+                // Provider lookup must still use the saved thread when the card has moved on.
+                guard saved.agent == "codex", saved.provider == nil else { continue }
+                requests.append(BacklogItem(url: entry.file ?? directory, title: entry.title, status: .done,
+                                            workspace: entry.workspace, resume: saved))
+            } else if let task {
+                // Multiple closes of one task are one claim for legacy prompt matching.
+                if let index = missing[task.url] {
+                    targets[index].append(i)
+                    continue
+                }
+                missing[task.url] = requests.count
+                requests.append(task)
+            } else { continue }
+            targets.append([i])
+        }
+        for (indices, task) in zip(targets, recover(requests, archived: archived)) {
+            for i in indices {
+                entries[i].resume = task.resume
+                entries[i].resumeProblem = task.resumeProblem
+            }
+        }
     }
 
     private struct Session {
@@ -29,7 +199,8 @@ struct BacklogHistory {
         var reviewerPrompt: String?
 
         init?(_ item: BacklogItem) {
-            let directory = item.url.deletingLastPathComponent().deletingLastPathComponent()
+            let parent = item.url.deletingLastPathComponent()
+            let directory = parent.lastPathComponent == "done" ? parent.deletingLastPathComponent() : parent
             let file = directory.appendingPathComponent("prompts")
                 .appendingPathComponent(BacklogStart.promptFileName(for: item.url))
             let snapshot = try? String(contentsOf: file, encoding: .utf8)
@@ -62,7 +233,7 @@ struct BacklogHistory {
         for i in result.indices {
             if result[i].resumeProblem != nil { continue }
             if let id = result[i].workspace, let saved = archived[id],
-               result[i].resume == nil || result[i].resume?.session == saved.session {
+               result[i].resume == nil || (result[i].resume?.session == saved.session && result[i].resume?.agent == saved.agent) {
                 result[i].resume = saved
             }
             if result[i].resume == nil, result[i].project != nil {
@@ -175,5 +346,13 @@ struct BacklogHistory {
             }
         }
         return sessions
+    }
+}
+
+extension Workspace {
+    func historyPane(for resume: BacklogResume) -> PaneID? {
+        panes.values.first {
+            $0.lastAgent == resume.agent && $0.sessionIds[resume.agent] == resume.session
+        }?.id
     }
 }

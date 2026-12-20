@@ -508,7 +508,8 @@ struct MapControl {
         guard item.reported != nil, !item.summary.isEmpty else {
             throw Failure("Write the stage summary first / 先用 glint todo report \(number) 写阶段小结，再标完成")
         }
-        let stamp = BacklogStore.minuteString(now())
+        let closedAt = now()
+        let stamp = BacklogStore.minuteString(closedAt)
         let resume = item.workspace.flatMap(resumeForWorkspace)
         try rewrite(item.url) { text in
             var text = try BacklogDocument.setField(text, "status", BacklogStatus.done.rawValue)
@@ -517,7 +518,7 @@ struct MapControl {
             return try resume?.writing(to: text) ?? text
         }
         do {
-            try BacklogStore.move(item.url, into: doneDirectory)
+            try BacklogStore.move(item.url, into: doneDirectory, closedAt: closedAt)
         } catch {
             throw Failure("Marked done but couldn't move it into done/ / 已标完成，但没能移到 done/：\(item.url.path)")
         }

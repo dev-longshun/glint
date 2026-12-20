@@ -2045,7 +2045,11 @@ final class WorkspaceStore: ObservableObject {
         self.init(activity: PaneActivityStore())
     }
 
-    init(activity: PaneActivityStore, externalControlNow: @escaping () -> Date = Date.init) {
+    private let backlog: BacklogStore
+    private var exitedSessions: [UUID: BacklogResume] = [:]
+
+    init(activity: PaneActivityStore, backlog: BacklogStore? = nil, externalControlNow: @escaping () -> Date = Date.init) {
+        self.backlog = backlog ?? .shared
         self.externalControlNow = externalControlNow
         self.activity = activity
         let loaded = Persistence.load() ?? PersistedState.fresh
@@ -2753,7 +2757,10 @@ final class WorkspaceStore: ObservableObject {
         if view.awaitingInitialAgent(foregroundAgent: agentKind), foregroundIsExit { return nil }
         if agentKind != nil || foregroundIsExit {
             if foregroundIsExit, let pane = workspaces[i].panes[key.pane], let resume = BacklogResume(pane: pane) {
-                BacklogStore.shared.saveSession(resume, workspace: key.workspace)
+                exitedSessions[key.workspace] = resume
+                backlog.saveSession(resume, workspace: key.workspace)
+            } else if agentKind != nil {
+                exitedSessions[key.workspace] = nil
             }
             if workspaces[i].panes[key.pane]?.lastAgent != agentToken {
                 workspaces[i].panes[key.pane]?.lastAgent = agentToken
@@ -4574,9 +4581,11 @@ final class WorkspaceStore: ObservableObject {
         guard let idx = workspaces.firstIndex(where: { $0.id == id }) else { return }
         if let beforeDeleting {
             guard beforeDeleting() else { return }
-        } else if let resume = backlogResume(workspace: id) {
-            BacklogStore.shared.saveSession(resume, workspace: id)
+        } else {
+            _ = captureBacklogSessions(id)
+            recordClosure(workspaces[idx], reason: .closed)
         }
+        exitedSessions[id] = nil
         noteShelfUse(id)   // fork: still findable from the Folders panel
 
         // Drop every surface tied to this workspace (their ghostty surfaces
@@ -4615,6 +4624,17 @@ final class WorkspaceStore: ObservableObject {
             let nextIdx = min(idx, workspaces.count - 1)
             selectedWorkspaceID = workspaces[nextIdx].id
         }
+    }
+
+    private func recordClosure(_ workspace: Workspace, reason: BacklogHistory.Entry.Reason) {
+        backlog.reloadIfChanged()
+        let item = backlog.items.first { $0.workspace == workspace.id }
+        let focused = workspace.selectedTab.flatMap { workspace.panes[$0.focusedPane] }
+        let primary = item == nil ? focused.flatMap(BacklogResume.init(pane:)) : nil
+        let resume = primary ?? workspace.backlogResume ?? exitedSessions[workspace.id]
+        if reason == .closed, item != nil, let resume { backlog.saveSession(resume, workspace: workspace.id) }
+        BacklogHistory.Entry(workspace, reason: reason, at: Date(), item: item, resume: resume)
+            .save(in: backlog.directory)
     }
 
     /// Park a workspace away from the main sidebar list. The model (panes,
@@ -4677,6 +4697,8 @@ final class WorkspaceStore: ObservableObject {
             webRemoteControlledPanes = webRemoteControlledPanes.filter { $0.workspace != id }
             externalControlExpiry = externalControlExpiry.filter { $0.key.workspace != id }
             externalControlledPanes = externalControlledPanes.filter { $0.workspace != id }
+        } else {
+            recordClosure(workspaces[idx], reason: .archived)
         }
 
         noteShelfUse(id)   // fork: still findable from the Folders panel
@@ -4727,6 +4749,40 @@ final class WorkspaceStore: ObservableObject {
     func backlogResume(workspace id: UUID) -> BacklogResume? {
         _ = captureBacklogSessions(id)
         return workspaces.first { $0.id == id }?.backlogResume
+    }
+
+    /// A workspace may have been reused for another conversation since it was
+    /// closed. Only switch to a live pane when its session still matches.
+    func historyWorkspace(for entry: BacklogHistory.Entry) -> Workspace? {
+        let original = workspaces.first { $0.id == entry.workspace && !$0.isParkedBacklog }
+        guard let resume = entry.resume else { return entry.resumeProblem == nil ? original : nil }
+        if let live = workspaces.first(where: { !$0.archived && $0.historyPane(for: resume) != nil }) { return live }
+        return original?.historyPane(for: resume) == nil ? nil : original
+    }
+
+    func openHistory(_ entry: BacklogHistory.Entry) -> Bool {
+        if let workspace = historyWorkspace(for: entry) {
+            let pane = entry.resume.flatMap { workspace.historyPane(for: $0) }
+            if workspace.archived, let index = workspaces.firstIndex(where: { $0.id == workspace.id }) {
+                // An explicit history click must never fall back to --last in a shared cwd.
+                for agent in workspace.panes.values where agent.lastAgent != nil {
+                    workspaces[index].panes[agent.id]?.parkedResume = .exactSession
+                }
+                if let pane, let provider = entry.resume?.provider {
+                    workspaces[index].panes[pane]?.taskProvider = provider
+                }
+                unarchiveWorkspace(workspace.id)
+            }
+            if let pane { revealPane(workspace: workspace.id, pane: pane) }
+            revealWorkspaceInMainWindow(workspace.id)
+            return true
+        }
+        let name = String(entry.name.prefix(100))
+        if let resume = entry.resume { return reopenClosedBacklog(resume, name: name) }
+        guard entry.reason != .done, entry.resumeProblem == nil, let cwd = entry.project,
+              case let .success(created) = controlCreateWorkspace(cwd: cwd, name: name) else { return false }
+        revealWorkspaceInMainWindow(created.workspace)
+        return true
     }
 
     /// Fork: reopen a closed to-do's conversation in a fresh workspace.
