@@ -346,6 +346,10 @@ final class ControlBridge {
             }
         }
         if mapRequest {
+            var mapControl = self.mapControl
+            mapControl.resumeForWorkspace = { id in
+                DispatchQueue.main.sync { WorkspaceStore.current?.backlogResume(workspace: id) }
+            }
             do {
                 return Self.okResponse(["text": try mapControl.handle(command: cmd, request: obj,
                                                                     openWorkspaces: openWorkspaces)])

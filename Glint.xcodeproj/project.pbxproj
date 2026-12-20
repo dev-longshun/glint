@@ -45,6 +45,7 @@
 		31B9D23C9642121D7D8930A9 /* UpdaterVersionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5E915CEF581085DF7D1B9D1 /* UpdaterVersionTests.swift */; };
 		32782B64E31DB035BD739F0B /* TaskProviderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A04FA222E96A5B7D58B3699 /* TaskProviderTests.swift */; };
 		34997DD4A4F9B64A754FE77F /* DevinHookInstallerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F58E2127BAE2C9F5155CF07 /* DevinHookInstallerTests.swift */; };
+		36EE13E68AC4D8B4E2E00F54 /* BacklogHistory.swift in Sources */ = {isa = PBXBuildFile; fileRef = 991F737451350BE534C92D96 /* BacklogHistory.swift */; };
 		370FA310A4B7CC8489BF51DE /* WhatsNewView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 712159D2C27AD5B865820384 /* WhatsNewView.swift */; };
 		3932A4CFEFF6FB81AE283645 /* AgentHookInstaller.swift in Sources */ = {isa = PBXBuildFile; fileRef = 265A192AC9BD06DB09346E90 /* AgentHookInstaller.swift */; };
 		3B439B6978244B06B9695824 /* nerd-fonts-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = 2B1F1216422BE2A4234ABA44 /* nerd-fonts-LICENSE.txt */; };
@@ -307,6 +308,7 @@
 		9550DD194D906A2B5168DBFD /* ShellRcBlock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShellRcBlock.swift; sourceTree = "<group>"; };
 		95603AA4F864F9D758DE7515 /* CCSwitchProviders.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CCSwitchProviders.swift; sourceTree = "<group>"; };
 		98BBD4C70C8DC534304294C9 /* InlineSuggestionInstaller.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InlineSuggestionInstaller.swift; sourceTree = "<group>"; };
+		991F737451350BE534C92D96 /* BacklogHistory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BacklogHistory.swift; sourceTree = "<group>"; };
 		9E574E2A2735328331FC3C78 /* CloseOnCmdW.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloseOnCmdW.swift; sourceTree = "<group>"; };
 		9E67CF5D8552AE1F51386161 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 		9E91B403BDA59652BE90F6ED /* ime-input.mjs */ = {isa = PBXFileReference; path = "ime-input.mjs"; sourceTree = "<group>"; };
@@ -620,6 +622,7 @@
 			isa = PBXGroup;
 			children = (
 				69CE2073AD2613A7662811EB /* Backlog.swift */,
+				991F737451350BE534C92D96 /* BacklogHistory.swift */,
 				BAD641EC7C7A7B087FA8EB3A /* FolderShelf.swift */,
 				317A53C8C8DD53F02183BAE8 /* MapControl.swift */,
 				FB4D4FF9A97AC42F0FFCA1F7 /* MapLayout.swift */,
@@ -971,6 +974,7 @@
 				8035FD46989977D6B701231B /* AssistantSettings.swift in Sources */,
 				8142B16930A9C320109F8C5F /* AssistantWorkspace.swift in Sources */,
 				22CA46EF3066794A1DF62DCA /* Backlog.swift in Sources */,
+				36EE13E68AC4D8B4E2E00F54 /* BacklogHistory.swift in Sources */,
 				16F5A5C4F370984227BB8247 /* BacklogMatrix.swift in Sources */,
 				038E3DB5672FE42794AF255E /* BacklogPanel.swift in Sources */,
 				C488D2911D43A06651C21AA2 /* BacklogReviewView.swift in Sources */,

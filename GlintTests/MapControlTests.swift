@@ -321,6 +321,8 @@ final class MapControlTests: XCTestCase {
 
     func testFinishedPairTakesFollowUpsWhileItsWorkspaceIsOpen() throws {
         let workspace = UUID()
+        let resume = BacklogResume(agent: "claude", session: UUID().uuidString, cwd: repo.path)
+        control.resumeForWorkspace = { $0 == workspace ? resume : nil }
         _ = try writeTodo(45, status: "进行中", extra: "mode: pair\nworkspace: \(workspace.uuidString)")
         _ = try control.handle(command: "todo-report", request: ["number": 45, "text": "第一轮小结"])
         _ = try control.handle(command: "todo-done", request: ["number": 45])
@@ -334,6 +336,7 @@ final class MapControlTests: XCTestCase {
                                        openWorkspaces: open)
         XCTAssertTrue(reply.contains("glint pair run 45"), reply)
         let item = try item(45)
+        XCTAssertEqual(item.resume, resume)
         XCTAssertEqual(item.status, .done, "a follow-up doesn't reopen it")
         XCTAssertTrue(item.summary.hasPrefix("第一轮小结"), item.summary)
         XCTAssertTrue(item.summary.hasSuffix("追加的调研结论"), item.summary)

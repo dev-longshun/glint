@@ -2752,6 +2752,9 @@ final class WorkspaceStore: ObservableObject {
         let foregroundIsExit = agentKind == nil && Self.isBenignShellProcessName(name)
         if view.awaitingInitialAgent(foregroundAgent: agentKind), foregroundIsExit { return nil }
         if agentKind != nil || foregroundIsExit {
+            if foregroundIsExit, let pane = workspaces[i].panes[key.pane], let resume = BacklogResume(pane: pane) {
+                BacklogStore.shared.saveSession(resume, workspace: key.workspace)
+            }
             if workspaces[i].panes[key.pane]?.lastAgent != agentToken {
                 workspaces[i].panes[key.pane]?.lastAgent = agentToken
             }
@@ -4553,7 +4556,7 @@ final class WorkspaceStore: ObservableObject {
     /// already ran a stricter, destructive confirm (e.g. worktree removal, which
     /// deletes files on disk) so a second cancelable modal can't leave an
     /// orphaned workspace whose files are already gone.
-    func deleteWorkspace(_ id: UUID, confirm: Bool = true, beforeDeleting: () -> Bool = { true }) {
+    func deleteWorkspace(_ id: UUID, confirm: Bool = true, beforeDeleting: (() -> Bool)? = nil) {
         guard let workspace = workspaces.first(where: { $0.id == id }) else { return }
 
         let busyPanes = workspace.panes.keys
@@ -4568,7 +4571,12 @@ final class WorkspaceStore: ObservableObject {
             return
         }
 
-        guard let idx = workspaces.firstIndex(where: { $0.id == id }), beforeDeleting() else { return }
+        guard let idx = workspaces.firstIndex(where: { $0.id == id }) else { return }
+        if let beforeDeleting {
+            guard beforeDeleting() else { return }
+        } else if let resume = backlogResume(workspace: id) {
+            BacklogStore.shared.saveSession(resume, workspace: id)
+        }
         noteShelfUse(id)   // fork: still findable from the Folders panel
 
         // Drop every surface tied to this workspace (their ghostty surfaces
@@ -4617,11 +4625,15 @@ final class WorkspaceStore: ObservableObject {
     /// If the archived workspace was selected, advances to the next active
     /// one in sidebar order.
     func archiveWorkspace(_ id: UUID) {
+        _ = captureBacklogSessions(id)
         archiveWorkspace(id, parkingBacklog: false)
     }
 
-    func prepareBacklogPark(_ id: UUID) -> Bool {
+    /// A missing session vetoes parking. Other close paths can still save the
+    /// sessions we could identify, so always visit all panes.
+    func captureBacklogSessions(_ id: UUID) -> Bool {
         guard let index = workspaces.firstIndex(where: { $0.id == id }) else { return true }
+        var complete = true
         for paneID in workspaces[index].panes.keys {
             let key = WorkspacePaneKey(workspace: id, pane: paneID)
             let view = surfaceViews[key]
@@ -4630,14 +4642,17 @@ final class WorkspaceStore: ObservableObject {
             guard let token = pane.lastAgent else {
                 if startPromptWatches[key] != nil,
                    pendingInitialInput[key] != nil || view?.hasPendingInitialInput == true ||
-                   view?.awaitingInitialAgent(foregroundAgent: nil) == true { return false }
+                   view?.awaitingInitialAgent(foregroundAgent: nil) == true { complete = false }
                 continue
             }
             guard let view, let kind = PaneAgentKind(rawValue: token), parkedAgentCommand(for: pane) == nil else { continue }
-            guard let session = view.foregroundSessionID(for: kind, codexHome: pane.codexHome) else { return false }
+            guard let session = view.foregroundSessionID(for: kind, codexHome: pane.codexHome) else {
+                complete = false
+                continue
+            }
             workspaces[index].panes[key.pane]?.sessionIds[token] = session
         }
-        return true
+        return complete
     }
 
     func parkBacklogWorkspace(_ id: UUID) {
@@ -4709,35 +4724,24 @@ final class WorkspaceStore: ObservableObject {
         return agents.isEmpty || agents.contains { parkedAgentCommand(for: $0) == nil }
     }
 
-    /// Fork: the agent session of a workspace about to be closed by 完成并关闭,
-    /// saved in the to-do file for the History page. Prefers the pane the
-    /// worker ran in (a pair start's reviewer pane comes second); nil when no
-    /// pane has a usable session id.
     func backlogResume(workspace id: UUID) -> BacklogResume? {
-        for (key, view) in surfaceViews where key.workspace == id {
-            _ = captureSurfaceState(for: key, view: view)
-        }
-        guard let ws = workspaces.first(where: { $0.id == id }) else { return nil }
-        let candidates = ws.panes.values.sorted { $0.id.value < $1.id.value }.compactMap { pane -> BacklogResume? in
-            guard let token = pane.lastAgent, PaneAgentKind(rawValue: token) != nil,
-                  let session = pane.sessionIds[token], Self.isValidSessionId(session), !session.hasPrefix("-"),
-                  let cwd = pane.workingDirectory, !cwd.isEmpty else { return nil }
-            return BacklogResume(agent: token, session: session, cwd: cwd,
-                                 flags: pane.launchFlags[token] ?? [], codexHome: pane.codexHome)
-        }
-        return candidates.first(where: { $0.agent == PaneAgentKind.claude.rawValue }) ?? candidates.first
+        _ = captureBacklogSessions(id)
+        return workspaces.first { $0.id == id }?.backlogResume
     }
 
     /// Fork: reopen a closed to-do's conversation in a fresh workspace.
     func reopenClosedBacklog(_ resume: BacklogResume, name: String) -> Bool {
-        guard let kind = PaneAgentKind(rawValue: resume.agent) else { return false }
-        let flags = Self.restoreLaunchFlags(for: kind, captured: resume.flags,
-                                            alwaysSkip: alwaysSkipPermissionsOnRestore(for: kind))
-        let command = kind.restoreCommand(sessionId: resume.session, codexHome: resume.codexHome,
-                                          launchFlags: flags)
-        guard case let .success(created) = controlCreateWorkspace(cwd: resume.cwd, name: name, initialInput: command) else {
-            return false
-        }
+        guard PaneAgentKind(rawValue: resume.agent) != nil, Self.isValidSessionId(resume.session),
+              !resume.session.hasPrefix("-"), resume.provider.map({ $0.app.rawValue == resume.agent }) ?? true,
+              case let .success(created) = controlCreateWorkspace(cwd: resume.cwd, name: name, provider: resume.provider),
+              let index = workspaces.firstIndex(where: { $0.id == created.workspace }),
+              var pane = workspaces[index].panes[PaneID(value: 0)] else { return false }
+        pane.lastAgent = resume.agent
+        pane.sessionIds[resume.agent] = resume.session
+        pane.launchFlags[resume.agent] = resume.flags
+        pane.codexHome = resume.codexHome
+        pane.parkedResume = .exactSession
+        workspaces[index].panes[pane.id] = pane
         revealWorkspaceInMainWindow(created.workspace)
         return true
     }

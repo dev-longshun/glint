@@ -51,13 +51,18 @@ struct HistoryPanel: View {
         .environment(\.tuiStyle, tui)
         .onAppear(perform: reload)
         // Closing a to-do reloads the live list; the done/ folder changed with it.
-        .onChange(of: backlog.items) { _ in reload() }
+        .onChange(of: backlog.items) { reload() }
+        .onChange(of: store.workspaces.filter(\.archived).map(\.id)) { reload() }
     }
 
     private func reload() {
         let directory = backlog.directory
-        DispatchQueue.global(qos: .userInitiated).async {
-            let loaded = BacklogStore.recentlyDone(in: directory)
+        var archived: [UUID: BacklogResume] = [:]
+        for workspace in store.workspaces where workspace.archived && !workspace.isParkedBacklog {
+            archived[workspace.id] = workspace.backlogResume
+        }
+        DispatchQueue.global(qos: .userInitiated).async { [archived] in
+            let loaded = BacklogHistory().recover(BacklogStore.recentlyDone(in: directory), archived: archived)
             DispatchQueue.main.async { if loaded != items { items = loaded } }
         }
     }
@@ -87,6 +92,8 @@ struct HistoryPanel: View {
                         Text("Workspace open").foregroundStyle(TUIStyle.ansi(10))
                     } else if let resume = item.resume {
                         Text(verbatim: "↺ \(resume.agent)").foregroundStyle(TUIStyle.link)
+                    } else if item.resumeProblem != nil {
+                        Text("Provider unavailable").foregroundStyle(TUIStyle.ansi(11))
                     } else {
                         Text("No saved session").foregroundStyle(TUIStyle.dimmer)
                     }
@@ -114,7 +121,7 @@ struct HistoryPanel: View {
                 flash(String(localized: "Couldn't reopen the conversation. Is the project folder still there?"))
             }
         } else {
-            flash(String(localized: "This to-do was closed without a saved session."))
+            flash(item.resumeProblem ?? String(localized: "This to-do was closed without a saved session."))
         }
     }
 

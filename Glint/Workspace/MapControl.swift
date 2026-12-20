@@ -12,6 +12,7 @@ struct MapControl {
     var projectsDirectory = ProjectMapStore.defaultDirectory
     var backlogDirectory = BacklogStore.defaultDirectory
     var now: () -> Date = { Date() }
+    var resumeForWorkspace: (UUID) -> BacklogResume? = { _ in nil }
 
     struct Failure: Error, Equatable {
         let message: String
@@ -508,10 +509,12 @@ struct MapControl {
             throw Failure("Write the stage summary first / 先用 glint todo report \(number) 写阶段小结，再标完成")
         }
         let stamp = BacklogStore.minuteString(now())
+        let resume = item.workspace.flatMap(resumeForWorkspace)
         try rewrite(item.url) { text in
             var text = try BacklogDocument.setField(text, "status", BacklogStatus.done.rawValue)
             text = try BacklogDocument.setField(text, "closed", stamp)
-            return try BacklogDocument.setField(text, "closed_by", "claude")
+            text = try BacklogDocument.setField(text, "closed_by", "claude")
+            return try resume?.writing(to: text) ?? text
         }
         do {
             try BacklogStore.move(item.url, into: doneDirectory)

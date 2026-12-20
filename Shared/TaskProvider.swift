@@ -17,6 +17,11 @@ struct TaskProviderBinding: Codable, Equatable {
 
     static let environmentKey = "GLINT_TASK_PROVIDER_BINDING"
 
+    static func codexProviderName(id: String) -> String {
+        let digest = SHA256.hash(data: Data(id.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
+        return "glint_task_" + digest
+    }
+
     var encoded: String {
         // Every stored field has an infallible JSON representation.
         let encoder = JSONEncoder()
@@ -179,8 +184,7 @@ struct TaskProviderLaunch {
             names = configuration.injectedEnvironmentNames
         case .codex:
             env[TaskProviderBinding.environmentKey] = nil
-            let digest = SHA256.hash(data: Data(binding.id.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
-            let provider = "glint_task_" + digest
+            let provider = TaskProviderBinding.codexProviderName(id: binding.id)
             let prefix = "model_providers.\(provider)"
             args += ["-c", "model_provider=\(jsonString(provider))",
                      "-c", "\(prefix).name=\(jsonString(binding.name))",

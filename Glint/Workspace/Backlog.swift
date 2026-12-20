@@ -98,9 +98,9 @@ struct BacklogItem: Identifiable, Equatable {
     var closedBy: String?
     /// The 验收标准 section the reviewer writes before handing the work over.
     var criteria: String = ""
-    /// Fork: the agent session saved when 完成并关闭 closed the workspace,
-    /// so the History page can bring the conversation back.
+    /// The conversation saved for History when the task finished.
     var resume: BacklogResume?
+    var resumeProblem: String?
 
     /// Shown in the to-do panel. A stage planned on the map stays off the
     /// panel until it's put in the inbox; anything being worked on shows.
@@ -351,6 +351,7 @@ enum BacklogDocument {
         func nonEmpty(_ key: String) -> String? {
             f[key].flatMap { $0.isEmpty ? nil : $0 }
         }
+        let resume = BacklogResume(fields: f)
         return BacklogItem(
             url: url,
             number: nonEmpty("id").flatMap(Int.init) ?? fileNumber,
@@ -376,8 +377,16 @@ enum BacklogDocument {
             isPair: nonEmpty("mode")?.lowercased() == pairMode,
             closedBy: nonEmpty("closed_by"),
             criteria: parsed.criteria,
-            resume: BacklogResume(fields: f)
+            resume: resume,
+            resumeProblem: resume == nil && nonEmpty("resume_provider") != nil ? TaskProviderError.invalidBinding.localizedDescription : nil
         )
+    }
+}
+
+extension Workspace {
+    var backlogResume: BacklogResume? {
+        let candidates = panes.values.sorted { $0.id.value < $1.id.value }.compactMap(BacklogResume.init(pane:))
+        return candidates.first { $0.agent == PaneAgentKind.claude.rawValue } ?? candidates.first
     }
 }
 
@@ -391,28 +400,52 @@ struct BacklogResume: Equatable {
     var cwd: String
     var flags: [String] = []
     var codexHome: String?
+    var provider: TaskProviderBinding?
 
-    init(agent: String, session: String, cwd: String, flags: [String] = [], codexHome: String? = nil) {
+    init(agent: String, session: String, cwd: String, flags: [String] = [], codexHome: String? = nil,
+         provider: TaskProviderBinding? = nil) {
         self.agent = agent
         self.session = session
         self.cwd = cwd
         self.flags = flags
         self.codexHome = codexHome
+        self.provider = provider
+    }
+
+    init?(pane: Pane) {
+        guard let token = pane.lastAgent, PaneAgentKind(rawValue: token) != nil,
+              let id = pane.sessionIds[token], PaneAgentKind.isValid(sessionId: id), !id.hasPrefix("-"),
+              let cwd = pane.workingDirectory, !cwd.isEmpty else { return nil }
+        self.init(agent: token, session: id, cwd: cwd, flags: pane.launchFlags[token] ?? [],
+                  codexHome: pane.codexHome, provider: pane.taskProvider?.app.rawValue == token ? pane.taskProvider : nil)
     }
 
     init?(fields f: [String: String]) {
         guard let agent = f["resume_agent"], !agent.isEmpty,
-              let session = f["resume_session"], !session.isEmpty,
+              let session = f["resume_session"], PaneAgentKind.isValid(sessionId: session), !session.hasPrefix("-"),
               let cwd = f["resume_cwd"], !cwd.isEmpty else { return nil }
+        var provider: TaskProviderBinding?
+        if let encoded = f["resume_provider"], !encoded.isEmpty {
+            guard let binding = try? TaskProviderBinding.decode(encoded), binding.app.rawValue == agent else { return nil }
+            provider = binding
+        }
         self.init(agent: agent, session: session, cwd: (cwd as NSString).expandingTildeInPath,
                   flags: (f["resume_flags"] ?? "").split(separator: " ").map(String.init),
-                  codexHome: f["resume_codex_home"].flatMap { $0.isEmpty ? nil : $0 })
+                  codexHome: f["resume_codex_home"].flatMap { $0.isEmpty ? nil : $0 }, provider: provider)
     }
 
     /// Lines for `BacklogDocument.setField`, single-line values only.
     var fileFields: [(String, String)] {
         [("resume_agent", agent), ("resume_session", session), ("resume_cwd", cwd),
-         ("resume_flags", flags.joined(separator: " ")), ("resume_codex_home", codexHome ?? "")]
+         ("resume_flags", flags.joined(separator: " ")), ("resume_codex_home", codexHome ?? ""),
+         ("resume_provider", provider?.encoded ?? "")]
+    }
+
+    static let fieldNames: Set<String> = ["resume_agent", "resume_session", "resume_cwd", "resume_flags",
+                                          "resume_codex_home", "resume_provider"]
+
+    func writing(to text: String) throws -> String {
+        try fileFields.reduce(text) { try BacklogDocument.setField($0, $1.0, $1.1) }
     }
 }
 
@@ -913,7 +946,7 @@ final class BacklogStore: ObservableObject {
     func park(_ item: BacklogItem, in store: WorkspaceStore) -> ParkResult {
         let fresh = Self.read(item.url)
         guard fresh.problem == nil, !fresh.status.isClosed, fresh.status != .parked else { return .failed }
-        if let id = fresh.workspace, fresh.status.holdsWorkspace, !store.prepareBacklogPark(id) {
+        if let id = fresh.workspace, fresh.status.holdsWorkspace, !store.captureBacklogSessions(id) {
             return .missingSession
         }
         // Keep the original link and start time. Closing only after the write
@@ -976,6 +1009,19 @@ final class BacklogStore: ObservableObject {
         }
     }
 
+    /// An agent can exit to its shell, or its workspace can be deleted, before
+    /// the user marks the task done. Keep that ID separate from shell restore.
+    func saveSession(_ resume: BacklogResume, workspace: UUID) {
+        reloadIfChanged()
+        guard let item = items.first(where: { $0.workspace == workspace && $0.status.holdsWorkspace }),
+              item.resume != resume else { return }
+        rewrite(item) { text in
+            let current = BacklogDocument.item(url: item.url, text: text)
+            guard current.workspace == workspace, current.status.holdsWorkspace else { return text }
+            return try resume.writing(to: text)
+        }
+    }
+
     /// Mark 完成 and move the file into done/ (never overwriting a file there).
     @discardableResult
     func markDone(_ item: BacklogItem) -> Bool { close(item, as: .done) }
@@ -984,11 +1030,14 @@ final class BacklogStore: ObservableObject {
         let fresh = Self.read(item.url)
         guard fresh.status.holdsWorkspace, let id = fresh.workspace, id == item.workspace,
               store.workspaces.contains(where: { $0.id == id && !$0.archived }) else { return }
-        // Taken before the workspace goes: History needs it to reopen the chat.
-        let resume = store.backlogResume(workspace: id)
-        store.deleteWorkspace(id) {
+        store.deleteWorkspace(id) { [self] in
             let current = Self.read(fresh.url)
             guard current.status.holdsWorkspace, current.workspace == id else { return false }
+            guard store.captureBacklogSessions(id) else {
+                flash(String(localized: "An Agent pane has no confirmed session ID. The workspace was left open to keep the session running."))
+                return false
+            }
+            let resume = store.workspaces.first { $0.id == id }?.backlogResume
             return close(current, as: .done, resume: resume)
         }
     }
@@ -1004,12 +1053,15 @@ final class BacklogStore: ObservableObject {
     func close(_ item: BacklogItem, as status: BacklogStatus, now: Date = Date(),
                resume: BacklogResume? = nil) -> Bool {
         precondition(status.isClosed)
+        var resume = resume
+        if resume == nil, status == .done, let id = item.workspace {
+            resume = WorkspaceStore.current?.backlogResume(workspace: id)
+        }
         knownPlacement[item.id] = nil
         guard rewrite(item, { text in
             var text = try BacklogDocument.setField(text, "status", status.rawValue)
             text = try BacklogDocument.setField(text, "closed", Self.minuteString(now))
-            for (key, value) in resume?.fileFields ?? [] { text = try BacklogDocument.setField(text, key, value) }
-            return text
+            return try resume?.writing(to: text) ?? text
         }) else {
             return false
         }
@@ -1272,7 +1324,8 @@ final class BacklogStore: ObservableObject {
 
     private func markStarted(_ item: BacklogItem, workspace: UUID, today: Date, pair: Bool) -> Bool {
         rewrite(item) { text in
-            var text = try BacklogDocument.setField(text, "status", BacklogStatus.doing.rawValue)
+            var text = try BacklogDocument.removeFields(text, BacklogResume.fieldNames)
+            text = try BacklogDocument.setField(text, "status", BacklogStatus.doing.rawValue)
             text = try BacklogDocument.setField(text, "started", Self.minuteString(today))
             // Started from the map: it's on today's list from now on.
             if item.node != nil, item.inbox == nil {

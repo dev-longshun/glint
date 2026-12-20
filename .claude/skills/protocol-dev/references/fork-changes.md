@@ -209,9 +209,9 @@
 
 26. **历史任务页（右侧面板第四个页签）**
    - `Glint/Chrome/HistoryPanel.swift`：列出 `done/` 里最近 60 个「完成」的任务（`BacklogStore.recentlyDone`），点一下：工作区还开着就跳过去，否则按任务文件里存的会话在新工作区恢复（`WorkspaceStore.reopenClosedBacklog`）。`SidePanelTab.history`、`SidePanelTabs`、`ContentView` 的 switch 要保留。
-   - 为什么要存会话：「完成并关闭」会 `deleteWorkspace`，会话 ID 随工作区一起没了。所以 `markDoneAndCloseWorkspace` 在关之前用 `WorkspaceStore.backlogResume` 取（优先 Claude 窗格），经 `BacklogStore.close(resume:)` 写进任务文件的 `resume_agent / resume_session / resume_cwd / resume_flags / resume_codex_home`（`BacklogResume`）。恢复时命令由 `PaneAgentKind.restoreCommand` 重新拼，不把文件里的内容当 shell 行执行。
-   - 只有「完成并关闭」会存；普通「完成」工作区还开着，历史里显示「工作区还开着」。这个功能上线前关掉的任务没有会话，列表里灰显。
-   - 测试：`BacklogResumeTests`。
+   - 「完成」「完成并关闭」和双终端 `glint todo done` 都保存 `BacklogResume`（优先 Claude），Agent 先退回 shell 或工作区先删除时也留一份，重新开工清除旧记录。「完成并关闭」与搁置共用 `captureBacklogSessions`，无法确认正在运行的 Agent 会话时不销毁工作区。
+   - `resume_provider` 与 `Pane.taskProvider` 共用不含凭据的快照。历史恢复复用精确会话命令，保留 `CODEX_HOME`、启动参数和中转站，不把文件里的内容当 shell 行执行。
+   - `BacklogHistory` 在后台只读补查旧任务。优先用归档工作区，缺 ID 时只接受项目路径、开工时间和首条提示词唯一匹配的本机会话；旧 Codex 的 `glint_task_*` 按 CC Switch ID 生成的名称匹配，不切到默认站点。测试：`BacklogResumeTests`、`MapControlTests`。
 
 27. **待办搁置时恢复 Agent 会话（#265）**
    - `Glint/Workspace/WorkspaceStore.swift`：启动命令未确认前，短暂的 shell 前台状态不得清除已存 Agent/session ID；搁置前检查每个存活 surface，无法精确恢复的 Agent 窗格阻止搁置并保留进程。
