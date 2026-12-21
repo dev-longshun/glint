@@ -173,6 +173,7 @@ struct GlintApp: App {
                     }
                 }
                 .keyboardShortcut(shortcuts.chord(for: .archiveWorkspace))
+                .disabled(workspaceStore.selectedWorkspace?.isPinned == true)
                 Button("Delete Workspace") {
                     if let id = workspaceStore.selectedWorkspaceID {
                         workspaceStore.deleteWorkspace(id)
@@ -181,6 +182,7 @@ struct GlintApp: App {
                     }
                 }
                 .keyboardShortcut(shortcuts.chord(for: .deleteWorkspace))
+                .disabled(workspaceStore.selectedWorkspace?.isPinned == true)
                 ForEach(1..<10, id: \.self) { n in
                     Button("Workspace \(n)") { workspaceStore.selectWorkspace(at: n - 1) }
                         .keyboardShortcut(shortcuts.chord(for: ShortcutID.workspaceIndex(n)!))

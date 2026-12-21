@@ -12,6 +12,7 @@ Usage / 用法:
   glint [--debug | --socket PATH] pane key PANE KEY [KEY ...]
   glint [--debug | --socket PATH] pane focus PANE
   glint [--debug | --socket PATH] workspace new --cwd DIR [--name NAME]
+  glint [--debug | --socket PATH] workspace pin|reopen|assistant WORKSPACE
   glint [--debug | --socket PATH] map [--cwd DIR | --project NAME] [--area NAME] [--feature NAME]
   glint [--debug | --socket PATH] todo show N
   glint [--debug | --socket PATH] todo add --title TITLE [--name SHORT] [--cwd DIR] [--node AREA/FEATURE]
@@ -46,6 +47,10 @@ Reads and input keep local focus; only explicit focus switches workspace.
 读取和输入不切换本地工作区，只有显式 focus 才切换。
 workspace new always opens a new workspace at DIR and switches to it.
 workspace new 总是在 DIR 新建一个工作区并切换过去。
+WORKSPACE is the workspace UUID from `panes list`, not a name or pane handle.
+pin protects it; reopen restores and selects it; assistant makes it the pinned local Assistant and enables it on launch.
+WORKSPACE 用 `panes list` 的 workspace 字段（UUID）。pin 固定；reopen 恢复并切换；assistant 设为本机秘书、固定并启用启动时打开。
+Check pinned, archived, parked, assistant and telegramAssistant before acting. / 操作前先核对固定、归档、搁置和秘书身份。
 map prints a project's map (~/.glint/projects) as text: features, what is built, open to-dos.
 map 把项目地图打印成文字：有哪些功能、做到什么程度、还有哪些待办。
 todo add/prompt/report/criteria write to-do files in ~/.glint/backlog; --file - reads stdin. See `glint todo help`.
@@ -263,6 +268,13 @@ private func parse(_ arguments: [String], socketPath: String) throws -> Invocati
     if Array(args) == ["panes", "list"] {
         return Invocation(socketPath: socketPath, request: ["cmd": "list"])
     }
+    if args.first == "workspace", let action = args.dropFirst().first,
+       ["pin", "reopen", "assistant"].contains(action) {
+        guard args.count == 3, let value = args.last, let id = UUID(uuidString: value) else {
+            throw CLIError("Expected workspace UUID from panes list / 请使用 panes list 返回的 workspace 标识", code: 2)
+        }
+        return Invocation(socketPath: socketPath, request: ["cmd": "workspace-\(action)", "workspace": id.uuidString])
+    }
     if args.count >= 2, args.prefix(2).elementsEqual(["workspace", "new"]) {
         args.removeFirst(2)
         var request: [String: Any] = ["cmd": "workspace-new"]
@@ -403,7 +415,8 @@ private func transact(_ invocation: Invocation) throws -> [String: Any] {
         }
     }
     var request = invocation.request
-    if ["send-text", "send-key", "read-text", "workspace-new", "map-show", "todo-show", "todo-add",
+    if ["send-text", "send-key", "read-text", "workspace-new", "workspace-pin", "workspace-reopen",
+        "workspace-assistant", "map-show", "todo-show", "todo-add",
         "todo-prompt", "todo-report", "todo-criteria", "todo-done"].contains(request["cmd"] as? String ?? "") {
         request["token"] = try readControlToken(socketPath: invocation.socketPath)
     }
@@ -676,6 +689,15 @@ private func run() throws {
         }
         if error == "unknown-cmd" {
             throw CLIError("This Glint is too old for the command; update Glint. / 这个版本的 Glint 还不支持这条命令，请更新 Glint。")
+        }
+        if error == "assistant-exists" {
+            throw CLIError("A different local Assistant already exists / 已有其他本机秘书，请先核对 panes list")
+        }
+        if error == "assistant-is-bot" {
+            throw CLIError("A bot cannot be the local Assistant / 机器人不能设为本机秘书")
+        }
+        if error == "workspace-parked" {
+            throw CLIError("Unpark the linked to-do first / 请先在待办中取消搁置")
         }
         if error == "invalid-path" {
             throw CLIError("Directory does not exist / 目录不存在: \(invocation.request["cwd"] as? String ?? "")")

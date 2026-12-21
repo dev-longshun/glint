@@ -198,10 +198,12 @@ enum AssistantWorkspace {
       - `workspace`、`workspaceName`：工作区标识和名字
       - `cwd`：目录
       - `bot`：是否机器人工作区（是的话不算开发任务，忽略）
-      - `archived`：是否已归档；`selected`：是不是我当前正在看的工作区
+      - `pinned`：是否已固定；`assistant`：本机秘书；`telegramAssistant`：Telegram 秘书；`parked`：待办已搁置
+      - `archived`：是否已归档或收起；`selected`：是不是我当前正在看的工作区
       - `agentKind`：claude / codex / grok …；`agent`：状态；`agentSince`：这一轮开始的时间；`hibernated`：是否已休眠
       - 名叫「秘书」、目录是 `~/.glint/assistant` 的就是你自己，不算任务
     - `glint workspace new --cwd 目录 --name 名字`：新建工作区并切过去
+    - 用户明确要求时，核对目录和身份，用 `workspace` 的 UUID（同名不要猜）：`glint workspace pin UUID` 固定，`glint workspace reopen UUID` 恢复并切换到原工作区，`glint workspace assistant UUID` 将现有工作区设为本机秘书、固定并启用启动时打开。待办搁置的工作区从待办恢复。
     - 复制提示词：`awk '/^## 交接提示词/{f=1;next} f' 文件 | pbcopy`
     - `glint map`、`glint todo add`、`glint todo prompt`：看项目地图、往地图上记待办，用法见「项目地图」一节
 

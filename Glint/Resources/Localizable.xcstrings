@@ -12347,6 +12347,72 @@
           }
         }
       }
+    },
+    "Pin Workspace": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "固定工作区"
+          }
+        }
+      }
+    },
+    "Unpin Workspace": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取消固定工作区"
+          }
+        }
+      }
+    },
+    "Pinned Workspace": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已固定的工作区"
+          }
+        }
+      }
+    },
+    "Hide and Keep Session Running": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "隐藏工作区，保持会话运行"
+          }
+        }
+      }
+    },
+    "Reopen Pinned Workspace": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "恢复固定工作区"
+          }
+        }
+      }
+    },
+    "Only change workspaces when asked. Use the workspace UUID from panes list. Verify the directory and assistant flags when names match. The assistant command designates the local Assistant and enables it on launch.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅在用户明确要求时操作工作区。使用 panes list 返回的工作区 UUID，遇到同名时核对目录和秘书标记。assistant 命令会指定本机秘书，并启用启动时打开。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

@@ -421,6 +421,23 @@ final class BacklogTests: XCTestCase {
         XCTAssertTrue(store.workspaces.contains { $0.id == keep.id })
     }
 
+    func testPinPreventsLinkedToDoFromClosingOrParkingWorkspace() throws {
+        let dir = try directory()
+        let url = dir.appendingPathComponent("020-planned.md")
+        try Data(mapped(20, status: "待办").utf8).write(to: url)
+        let backlog = BacklogStore(directory: dir)
+        backlog.reload()
+        let store = WorkspaceStore(activity: PaneActivityStore(), backlog: backlog)
+        let item = try XCTUnwrap(backlog.item(id: url.lastPathComponent))
+        let id = try backlog.start(item, in: store, launch: "", copy: { _ in }).get()
+        let started = try XCTUnwrap(backlog.item(id: item.id))
+        store.setWorkspacePinned(id, true)
+        XCTAssertEqual(backlog.park(started, in: store), .failed)
+        backlog.markDoneAndCloseWorkspace(started, in: store)
+        XCTAssertEqual(backlog.item(id: item.id)?.status, .doing)
+        XCTAssertTrue(store.activeWorkspaces.contains { $0.id == id })
+    }
+
     func testParkingLastWorkspacePersistsExactSessionAndReleasesCapacity() throws {
         let dir = try directory()
         let url = dir.appendingPathComponent("020-planned.md")

@@ -234,6 +234,72 @@ final class ControlBridgeIntegrationTests: XCTestCase {
         XCTAssertEqual(store.workspaces.count, 3)
     }
 
+    func testCLIProtectsReopensAndAdoptsByWorkspaceID() async throws {
+        let defaults = UserDefaults.standard
+        let old = defaults.object(forKey: AssistantWorkspace.enabledKey)
+        defaults.set(false, forKey: AssistantWorkspace.enabledKey)
+        defer { defaults.set(old, forKey: AssistantWorkspace.enabledKey) }
+        let root = try directory()
+        let store = WorkspaceStore(activity: PaneActivityStore(), backlog: BacklogStore(directory: root))
+        var target = Workspace.fresh(name: "秘书", accentHex: "5E5CE6", symbol: "A")
+        target.userNamed = true
+        var bot = Workspace.fresh(name: "秘书", accentHex: "5E5CE6", symbol: "B")
+        bot.userNamed = true
+        bot.isBot = true
+        bot.panes[PaneID(value: 0)]?.startupCommand = "glint-attach.sh assistant"
+        let other = Workspace.fresh(name: "Other", accentHex: "5E5CE6", symbol: "O")
+        store.workspaces = [target, bot, other]
+        store.selectedWorkspaceID = other.id
+        let bridge = ControlBridge(runDirectory: root, isEnabled: { true })
+        bridge.start()
+        defer { bridge.stop() }
+        let path = bridge.socketPath
+        let prefix = ["--socket", path, "workspace"]
+        let id = target.id.uuidString
+        for command in ["pin", "reopen", "assistant"] {
+            let rejected = try await Task.detached {
+                let fd = try Self.connect(path)
+                defer { close(fd) }
+                return try Self.exchange(fd, ["cmd": "workspace-\(command)", "workspace": id])
+            }.value
+            XCTAssertEqual(rejected["error"] as? String, "unauthorized")
+        }
+        let malformed = try await cli(prefix + ["pin", "秘书"])
+        XCTAssertEqual(malformed.status, 2)
+        let missing = try await cli(prefix + ["reopen", UUID().uuidString])
+        XCTAssertEqual(missing.status, 1)
+        XCTAssertTrue(missing.error.contains("unknown-workspace"))
+        let pinned = try await cli(prefix + ["pin", id])
+        XCTAssertEqual(pinned.status, 0, pinned.error)
+        XCTAssertEqual(store.selectedWorkspaceID, other.id)
+        store.closePinnedWorkspace(target.id)
+        XCTAssertTrue(store.workspaces[0].isClosedPin)
+        let reopened = try await cli(prefix + ["reopen", id])
+        XCTAssertEqual(reopened.status, 0, reopened.error)
+        XCTAssertEqual(store.selectedWorkspaceID, target.id)
+        XCTAssertFalse(store.workspaces[0].archived)
+        let wrong = try await cli(prefix + ["assistant", bot.id.uuidString])
+        XCTAssertEqual(wrong.status, 1)
+        let adopted = try await cli(prefix + ["assistant", id])
+        XCTAssertEqual(adopted.status, 0, adopted.error)
+        XCTAssertTrue(store.assistantEnabled)
+        XCTAssertEqual(store.assistantWorkspace?.id, target.id)
+        XCTAssertEqual(store.workspaces.count, 3)
+        let conflict = try await cli(prefix + ["assistant", other.id.uuidString])
+        XCTAssertEqual(conflict.status, 1)
+        store.parkBacklogWorkspace(other.id)
+        let parked = try await cli(prefix + ["reopen", other.id.uuidString])
+        XCTAssertEqual(parked.status, 1)
+        XCTAssertTrue(store.workspaces[2].isParkedBacklog)
+        let listed = try await cli(["--socket", path, "panes", "list"])
+        let obj = try JSONSerialization.jsonObject(with: Data(listed.output.utf8)) as? [String: Any]
+        let panes = try XCTUnwrap(obj?["panes"] as? [[String: Any]])
+        let local = try XCTUnwrap(panes.first { $0["workspace"] as? String == id })
+        XCTAssertEqual(local["assistant"] as? Bool, true)
+        XCTAssertEqual(local["pinned"] as? Bool, true)
+        XCTAssertEqual(panes.first { $0["workspace"] as? String == bot.id.uuidString }?["telegramAssistant"] as? Bool, true)
+    }
+
     func testOffSwitchAndRestartRevokeEveryCommandAndOldConnections() async throws {
         let root = try directory()
         let store = WorkspaceStore(activity: PaneActivityStore())
@@ -256,7 +322,8 @@ final class ControlBridgeIntegrationTests: XCTestCase {
 
         // This is the dispatch-side switch guard, independently of unlinking.
         enabled = false
-        for command in ["list", "focus", "read-text", "send-text", "send-key", "workspace-new"] {
+        for command in ["list", "focus", "read-text", "send-text", "send-key", "workspace-new",
+                        "workspace-pin", "workspace-reopen", "workspace-assistant"] {
             let response = try await Task.detached {
                 try Self.exchange(connection, ["cmd": command, "pane": handle, "text": "blocked",
                                                "keys": ["enter"], "cwd": "/tmp", "token": oldToken])

@@ -251,14 +251,16 @@ struct CommandPalette: View {
                 tint: actionTint,
                 action: { store.revealWorktreeInFinder(curID) }
             ))
-            items.append(.action(
-                title: "Close and Remove Worktree…",
-                subtitle: "Delete the worktree directory (confirm required)",
-                symbol: "trash",
-                shortcut: "",
-                tint: actionTint,
-                action: { store.pendingWorktreeDelete = curID }
-            ))
+            if !cur.isPinned {
+                items.append(.action(
+                    title: "Close and Remove Worktree…",
+                    subtitle: "Delete the worktree directory (confirm required)",
+                    symbol: "trash",
+                    shortcut: "",
+                    tint: actionTint,
+                    action: { store.pendingWorktreeDelete = curID }
+                ))
+            }
         }
 
         items.append(.action(

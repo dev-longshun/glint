@@ -426,6 +426,16 @@ struct Workspace: Identifiable, Codable {
     /// when true.
     var isAssistant: Bool = false
 
+    /// Explicit choices survive regrouping. Older saves inherit protection
+    /// from the workspace's role without changing sidebar order or numbering.
+    private var pinOverride: Bool?
+    var isPinned: Bool {
+        get { pinOverride ?? (isBot || isAssistant || isTelegramAssistant) }
+        set { pinOverride = newValue }
+    }
+
+    var isClosedPin: Bool { archived && !isParkedBacklog && isPinned }
+
     /// Fork: the Assistant's Telegram twin — a workspace attached to the
     /// `assistant` bot (`glint-attach.sh assistant`, see `BotRegistry`).
     /// Derived from the startup command, not persisted: it is pinned right
@@ -445,6 +455,7 @@ struct Workspace: Identifiable, Codable {
         case tabs, selectedTabID, nextTabSeq, panes, nextPaneSeq, source
         case isBot = "bot"
         case isAssistant = "assistant"
+        case pinOverride = "pinned"
         // Legacy single-tree keys, still read so pre-tabs saves migrate.
         case root, focusedPane
     }
@@ -488,6 +499,7 @@ struct Workspace: Identifiable, Codable {
         self.source = (try? c.decode(WorkspaceSource.self, forKey: .source)) ?? .plain
         self.isBot = (try? c.decode(Bool.self, forKey: .isBot)) ?? false
         self.isAssistant = (try? c.decode(Bool.self, forKey: .isAssistant)) ?? false
+        self.pinOverride = try? c.decode(Bool.self, forKey: .pinOverride)
 
         if let tabs = try? c.decode([WorkspaceTab].self, forKey: .tabs), !tabs.isEmpty {
             self.tabs = tabs
@@ -565,6 +577,7 @@ struct Workspace: Identifiable, Codable {
         if source.kind != .plain { try c.encode(source, forKey: .source) }  // omit the common case
         if isBot { try c.encode(true, forKey: .isBot) }
         if isAssistant { try c.encode(true, forKey: .isAssistant) }
+        try c.encodeIfPresent(pinOverride, forKey: .pinOverride)
     }
 }
 
@@ -643,6 +656,16 @@ extension Workspace {
     /// accessor stays optional so a transient inconsistent state can't crash).
     var selectedTab: WorkspaceTab? { tabs.first { $0.id == selectedTabID } }
     var selectedTabIndex: Int? { tabs.firstIndex { $0.id == selectedTabID } }
+
+    mutating func pinManualAssistantIfNeeded() {
+        // A manually opened local Assistant may predate the built-in role.
+        // Persist the pin so a later cd or rename won't remove its protection.
+        if pinOverride == nil, !archived, !isAssistant, !isBot, userNamed,
+           let focused = selectedTab?.focusedPane,
+           panes[focused]?.workingDirectory == AssistantWorkspace.defaultDirectory.path {
+            pinOverride = true
+        }
+    }
 
     /// What to show as the workspace label in the sidebar. If the user has
     /// renamed it, use their name; otherwise derive a short label from the
@@ -2055,6 +2078,7 @@ final class WorkspaceStore: ObservableObject {
         let loaded = Persistence.load() ?? PersistedState.fresh
         self.workspaces = loaded.workspaces.map { workspace in
             var restored = workspace
+            restored.pinManualAssistantIfNeeded()
             if workspace.panes[PairStart.reviewerPane] != nil,
                let left = workspace.panes[PairStart.logPane], left.lastAgent == nil,
                let run = PairRegistry.shared.run(for: workspace.id),
@@ -2381,8 +2405,10 @@ final class WorkspaceStore: ObservableObject {
     private func offlineIdleTerminals(now: Date = Date()) {
         guard freeIdleTerminalsEnabled || hibernateIdleAgentsEnabled else { return }
         let timeout = TimeInterval(idleTerminalTimeoutSeconds)
+        let keptRunning = Set(workspaces.filter(\.isClosedPin).map(\.id))
         for (key, view) in surfaceViews {
-            guard !webRemoteControlledPanes.contains(key), !externalControlledPanes.contains(key) else { continue }
+            guard !keptRunning.contains(key.workspace),
+                  !webRemoteControlledPanes.contains(key), !externalControlledPanes.contains(key) else { continue }
             let workspaceIsSelected = key.workspace == selectedWorkspaceID
             if hibernateIdleAgentsEnabled,
                hibernateIdleAgentIfEligible(key: key, view: view,
@@ -3699,6 +3725,9 @@ final class WorkspaceStore: ObservableObject {
     /// 同时清掉它的未读(justCompleted/failed)状态与 Dock 角标。
     func revealPane(workspace: UUID, pane: PaneID) {
         guard let wi = workspaces.firstIndex(where: { $0.id == workspace }) else { return }
+        if workspaces[wi].isClosedPin {
+            workspaces[wi].archived = false
+        }
         selectedWorkspaceID = workspace
         if let ti = workspaces[wi].tabs.firstIndex(where: { $0.root.leaves.contains(pane) }) {
             workspaces[wi].selectedTabID = workspaces[wi].tabs[ti].id
@@ -3772,6 +3801,10 @@ final class WorkspaceStore: ObservableObject {
                     "workspace": ws.id.uuidString,
                     "workspaceName": ws.displayName,
                     "bot": ws.isBot,
+                    "assistant": ws.isAssistant,
+                    "telegramAssistant": ws.isTelegramAssistant,
+                    "pinned": ws.isPinned,
+                    "parked": ws.isParkedBacklog,
                     "archived": ws.archived,
                     "selected": ws.id == selectedWorkspaceID,
                     "hibernated": hibernatedAgentPanes.contains(key),
@@ -3786,6 +3819,28 @@ final class WorkspaceStore: ObservableObject {
             }
         }
         return out
+    }
+
+    func controlWorkspace(_ command: String, id: UUID) -> String? {
+        guard let i = workspaces.firstIndex(where: { $0.id == id }) else { return "unknown-workspace" }
+        guard !workspaces[i].isParkedBacklog else { return "workspace-parked" }
+        switch command {
+        case "workspace-pin":
+            workspaces[i].isPinned = true
+        case "workspace-reopen":
+            workspaces[i].archived = false
+            revealWorkspaceInMainWindow(id)
+        case "workspace-assistant":
+            guard !workspaces[i].isBot, !workspaces[i].isTelegramAssistant else { return "assistant-is-bot" }
+            guard !workspaces.contains(where: { $0.isAssistant && $0.id != id }) else { return "assistant-exists" }
+            // Assign first: enabling calls ensureAssistantWorkspace synchronously.
+            workspaces[i].isAssistant = true
+            workspaces[i].isPinned = true
+            workspaces[i].archived = false
+            assistantEnabled = true
+        default: return "bad-request"
+        }
+        return nil
     }
 
     /// Fork: `glint workspace new` — always appends a fresh workspace at `cwd`
@@ -4334,6 +4389,10 @@ final class WorkspaceStore: ObservableObject {
     }
 
     func selectWorkspace(_ id: UUID) {
+        // The command palette and workspace switcher also list hidden pins.
+        if let i = workspaces.firstIndex(where: { $0.id == id && $0.isClosedPin }) {
+            workspaces[i].archived = false
+        }
         // Fork: the folder shelf learns from both sides of a switch — the one
         // left behind has had time to cd where the work is.
         if let previous = selectedWorkspaceID, previous != id { noteShelfUse(previous) }
@@ -4559,12 +4618,34 @@ final class WorkspaceStore: ObservableObject {
         selectWorkspace(active[prev].id)
     }
 
+    func setWorkspacePinned(_ id: UUID, _ pinned: Bool) {
+        guard let i = workspaces.firstIndex(where: { $0.id == id && !$0.archived }) else { return }
+        workspaces[i].isPinned = pinned
+    }
+
+    /// Only the sidebar's explicit close action may hide a pin. Reuse the
+    /// archive's visibility and persistence, but keep live terminals attached
+    /// to their original IDs, including sessions without a resume command.
+    func closePinnedWorkspace(_ id: UUID) {
+        guard let i = workspaces.firstIndex(where: { $0.id == id && !$0.archived && $0.isPinned }) else { return }
+        workspaces[i].isPinned = true
+        workspaces[i].archived = true
+        if selectedWorkspaceID == id {
+            if let next = activeWorkspaces.first {
+                selectWorkspace(next.id)
+            } else {
+                addWorkspace()
+                syncSurfaceVisibility()
+            }
+        }
+    }
+
     /// `confirm: false` skips the busy-pane confirmation — used when the caller
     /// already ran a stricter, destructive confirm (e.g. worktree removal, which
     /// deletes files on disk) so a second cancelable modal can't leave an
     /// orphaned workspace whose files are already gone.
     func deleteWorkspace(_ id: UUID, confirm: Bool = true, beforeDeleting: (() -> Bool)? = nil) {
-        guard let workspace = workspaces.first(where: { $0.id == id }) else { return }
+        guard let workspace = workspaces.first(where: { $0.id == id }), !workspace.isPinned else { return }
 
         let busyPanes = workspace.panes.keys
             .filter { paneNeedsCloseConfirmation(WorkspacePaneKey(workspace: id, pane: $0)) }
@@ -4578,7 +4659,7 @@ final class WorkspaceStore: ObservableObject {
             return
         }
 
-        guard let idx = workspaces.firstIndex(where: { $0.id == id }) else { return }
+        guard let idx = workspaces.firstIndex(where: { $0.id == id && !$0.isPinned }) else { return }
         if let beforeDeleting {
             guard beforeDeleting() else { return }
         } else {
@@ -4615,14 +4696,11 @@ final class WorkspaceStore: ObservableObject {
         workspaces.remove(at: idx)
 
         // Never leave the user with zero workspaces — spawn a fresh one.
-        if workspaces.isEmpty {
+        if !workspaces.contains(where: { !$0.archived }) {
             addWorkspace()
-            return
-        }
-
-        if wasSelected {
-            let nextIdx = min(idx, workspaces.count - 1)
-            selectedWorkspaceID = workspaces[nextIdx].id
+        } else if wasSelected {
+            selectedWorkspaceID = workspaces.dropFirst(idx).first(where: { !$0.archived })?.id
+                ?? workspaces.last(where: { !$0.archived })?.id
         }
     }
 
@@ -4645,6 +4723,7 @@ final class WorkspaceStore: ObservableObject {
     /// If the archived workspace was selected, advances to the next active
     /// one in sidebar order.
     func archiveWorkspace(_ id: UUID) {
+        guard workspaces.contains(where: { $0.id == id && !$0.isPinned }) else { return }
         _ = captureBacklogSessions(id)
         archiveWorkspace(id, parkingBacklog: false)
     }
@@ -4681,7 +4760,7 @@ final class WorkspaceStore: ObservableObject {
 
     private func archiveWorkspace(_ id: UUID, parkingBacklog: Bool) {
         guard let idx = workspaces.firstIndex(where: { $0.id == id }),
-              parkingBacklog || !workspaces[idx].archived else { return }
+              !workspaces[idx].isPinned, parkingBacklog || !workspaces[idx].archived else { return }
 
         // The user must always have at least one active workspace to look at.
         if !workspaces[idx].archived, activeWorkspaces.count <= 1 {
@@ -4763,7 +4842,9 @@ final class WorkspaceStore: ObservableObject {
     func openHistory(_ entry: BacklogHistory.Entry) -> Bool {
         if let workspace = historyWorkspace(for: entry) {
             let pane = entry.resume.flatMap { workspace.historyPane(for: $0) }
-            if workspace.archived, let index = workspaces.firstIndex(where: { $0.id == workspace.id }) {
+            if workspace.isClosedPin {
+                unarchiveWorkspace(workspace.id)
+            } else if workspace.archived, let index = workspaces.firstIndex(where: { $0.id == workspace.id }) {
                 // An explicit history click must never fall back to --last in a shared cwd.
                 for agent in workspace.panes.values where agent.lastAgent != nil {
                     workspaces[index].panes[agent.id]?.parkedResume = .exactSession
@@ -4815,7 +4896,7 @@ final class WorkspaceStore: ObservableObject {
         guard let idx = workspaces.firstIndex(where: { $0.id == id }),
               workspaces[idx].archived, !workspaces[idx].isParkedBacklog else { return }
         workspaces[idx].archived = false
-        selectedWorkspaceID = id
+        selectWorkspace(id)
     }
 
     /// Fork: make sure the pinned Assistant workspace exists (launch, and the
@@ -5169,6 +5250,7 @@ final class WorkspaceStore: ObservableObject {
     /// confirm in the UI. Optionally also deletes the branch.
     func removeWorktreeWorkspace(_ id: UUID, alsoDeleteBranch: Bool, force: Bool) async throws {
         guard let ws = workspaces.first(where: { $0.id == id }) else { return }
+        guard !ws.isPinned else { return }
         // Not a local worktree we can remove from disk (e.g. an sshWorktree, or a
         // source that lost its path). Throw instead of silently no-op'ing — the
         // user confirmed a destructive action and must get feedback, not silence.

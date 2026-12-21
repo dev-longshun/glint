@@ -3033,8 +3033,8 @@ private struct ArchivedPane: View {
                 if !ws.isParkedBacklog {
                     Button("Unarchive") { store.unarchiveWorkspace(ws.id) }
                 }
-                Button("Delete", role: .destructive) {
-                    store.deleteWorkspace(ws.id)
+                if !ws.isPinned {
+                    Button("Delete", role: .destructive) { store.deleteWorkspace(ws.id) }
                 }
             }
         }

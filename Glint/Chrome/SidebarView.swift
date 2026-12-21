@@ -57,6 +57,7 @@ struct SidebarView: View {
                     }
 
                 ScrollViewReader { scrollProxy in
+                    reopenPinsMenu(proxy: scrollProxy)
                     ScrollView {
                         VStack(spacing: 0) {
                             if store.assistantPlacement == .top { assistantSection }
@@ -98,7 +99,7 @@ struct SidebarView: View {
                         DispatchQueue.main.async { syncWorkspaceJumpModifiers() }
                     }
                     .onChange(of: store.pendingWorkspaceRenameID) { _, id in
-                        if let id { revealWorkspaceForRename(id, proxy: scrollProxy) }
+                        if let id { revealWorkspaceCard(id, proxy: scrollProxy) }
                     }
                 }
 
@@ -193,10 +194,10 @@ struct SidebarView: View {
         return idx + 1
     }
 
-    /// ⌘R rename: make sure the target card is on screen. A search filter
-    /// hiding it is cleared (the card then consumes the request on appear),
+    /// Make sure a renamed or reopened card is visible. Clear a search filter
+    /// hiding it (the card consumes a rename request on appear),
     /// and the list scrolls to it on the next runloop, once it's laid out.
-    private func revealWorkspaceForRename(_ id: UUID, proxy: ScrollViewProxy) {
+    private func revealWorkspaceCard(_ id: UUID, proxy: ScrollViewProxy) {
         if !(filteredAssistantWorkspaces + filteredRegularWorkspaces + filteredBotWorkspaces)
             .contains(where: { $0.id == id }) {
             searchText = ""
@@ -265,6 +266,28 @@ struct SidebarView: View {
             }
             .padding(.horizontal, 10)
             .padding(.top, 2)
+        }
+    }
+
+    @ViewBuilder
+    private func reopenPinsMenu(proxy: ScrollViewProxy) -> some View {
+        let closed = store.workspaces.filter(\.isClosedPin)
+        if !closed.isEmpty {
+            Menu {
+                ForEach(closed) { ws in
+                    Button {
+                        store.unarchiveWorkspace(ws.id)
+                        revealWorkspaceCard(ws.id, proxy: proxy)
+                    } label: {
+                        Text(verbatim: ws.displayName + (ws.isTelegramAssistant ? " · Telegram" : ""))
+                    }
+                }
+            } label: {
+                Label("Reopen Pinned Workspace", systemImage: "arrow.uturn.backward")
+            }
+            .menuStyle(.borderlessButton)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 6)
         }
     }
 
@@ -773,12 +796,20 @@ private struct WorkspaceCard: View {
                         // 器会把无关 TextField(侧栏搜索等)的焦点也吹走。
                         .onDisappear { store.isRenaming = false }
                 } else {
-                    Text(ws.displayName)
-                        .font(.system(size: 13, weight: active ? .semibold : .medium))
-                        .foregroundStyle(active ? Theme.text1 : Theme.text2)
-                        .italic(!ws.userNamed)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
+                    HStack(spacing: 4) {
+                        Text(ws.displayName)
+                            .font(.system(size: 13, weight: active ? .semibold : .medium))
+                            .foregroundStyle(active ? Theme.text1 : Theme.text2)
+                            .italic(!ws.userNamed)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                        if ws.isPinned {
+                            Image(systemName: "pin.fill")
+                                .font(.system(size: 10))
+                                .foregroundStyle(Theme.text3)
+                                .help("Pinned Workspace")
+                        }
+                    }
                 }
                 secondaryRow(summary: summary, active: active)
                 ForEach(store.workspaceControlSources(ws.id), id: \.self) { source in
@@ -862,11 +893,14 @@ private struct WorkspaceCard: View {
                 Button("Unarchive") { store.unarchiveWorkspace(ws.id) }
                 Button("Rename") { startEditing() }
                 Divider()
-                Button("Delete Workspace", role: .destructive) {
-                    store.deleteWorkspace(ws.id)
+                if !ws.isPinned {
+                    Button("Delete Workspace", role: .destructive) { store.deleteWorkspace(ws.id) }
                 }
             } else {
                 Button("Rename") { startEditing() }
+                Button(LocalizedStringKey(ws.isPinned ? "Unpin Workspace" : "Pin Workspace")) {
+                    store.setWorkspacePinned(ws.id, !ws.isPinned)
+                }
                 Button("New Workspace") { store.requestNewWorkspace() }
                 Button("New Worktree from Here…") {
                     store.openNewWorkspace(repoHint: wsRepoHint)
@@ -896,14 +930,20 @@ private struct WorkspaceCard: View {
                     }
                 }
                 Divider()
-                if !ws.isAssistant {
-                    Button("Archive") { store.archiveWorkspace(ws.id) }
-                }
-                if ws.source.isWorktree {
-                    Button("Delete Worktree…", role: .destructive) { store.pendingWorktreeDelete = ws.id }
-                }
-                Button("Close Workspace", role: .destructive) {
-                    store.deleteWorkspace(ws.id)
+                if ws.isPinned {
+                    Menu("Close Workspace") {
+                        Button("Hide and Keep Session Running") { store.closePinnedWorkspace(ws.id) }
+                    }
+                } else {
+                    if !ws.isAssistant {
+                        Button("Archive") { store.archiveWorkspace(ws.id) }
+                    }
+                    if ws.source.isWorktree {
+                        Button("Delete Worktree…", role: .destructive) { store.pendingWorktreeDelete = ws.id }
+                    }
+                    Button("Close Workspace", role: .destructive) {
+                        store.deleteWorkspace(ws.id)
+                    }
                 }
             }
         }
@@ -913,7 +953,7 @@ private struct WorkspaceCard: View {
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(active ? [.isButton, .isSelected] : [.isButton])
         .accessibilityIdentifier("workspace-\(ws.id.uuidString)")
-        .accessibilityLabel(Text(verbatim: ws.displayName))
+        .accessibilityLabel(Text(verbatim: ws.displayName + (ws.isPinned ? ", " + String(localized: "Pinned Workspace") : "")))
         .accessibilityValue(Text(verbatim: (archived
                                  ? String(localized: "Archived")
                                  : accessibilityStatus(summary: summary))
@@ -941,11 +981,11 @@ private struct WorkspaceCard: View {
         )
         // Middle-click closes the workspace — same path as the context menu's
         // "Close Workspace" (confirm dialog included when panes are busy).
-        // Disabled while renaming and on archived cards (which expose
+        // Disabled while renaming, on pinned cards and on archived cards (which expose
         // Unarchive/Delete instead). Catcher is transparent to left/right/hover
         // so existing gestures, popover, and menu are untouched.
         .overlay {
-            if !archived && !isEditing && store.middleClickClosesWorkspace {
+            if !archived && !ws.isPinned && !isEditing && store.middleClickClosesWorkspace {
                 MiddleClickCatcher { store.deleteWorkspace(ws.id) }
             }
         }

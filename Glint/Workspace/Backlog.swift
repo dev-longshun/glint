@@ -946,8 +946,9 @@ final class BacklogStore: ObservableObject {
     func park(_ item: BacklogItem, in store: WorkspaceStore) -> ParkResult {
         let fresh = Self.read(item.url)
         guard fresh.problem == nil, !fresh.status.isClosed, fresh.status != .parked else { return .failed }
-        if let id = fresh.workspace, fresh.status.holdsWorkspace, !store.captureBacklogSessions(id) {
-            return .missingSession
+        if let id = fresh.workspace, fresh.status.holdsWorkspace {
+            guard !store.workspaces.contains(where: { $0.id == id && $0.isPinned }) else { return .failed }
+            guard store.captureBacklogSessions(id) else { return .missingSession }
         }
         // Keep the original link and start time. Closing only after the write
         // succeeds leaves the running terminal alone if the file can't be saved.

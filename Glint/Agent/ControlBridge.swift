@@ -322,6 +322,13 @@ final class ControlBridge {
                 response = store.controlSendKeys(pane: pane, keys: keys)
                     .map(Self.errorResponse) ?? Self.okResponse([:])
 
+            case "workspace-pin", "workspace-reopen", "workspace-assistant":
+                guard let value = obj["workspace"] as? String, let id = UUID(uuidString: value) else {
+                    response = Self.errorResponse("bad-request"); return
+                }
+                response = store.controlWorkspace(cmd, id: id).map(Self.errorResponse)
+                    ?? Self.okResponse(["workspace": id.uuidString])
+
             case "workspace-new":
                 // Fork: lets a helper agent open a named workspace for a task.
                 guard let cwd = obj["cwd"] as? String, !cwd.isEmpty, cwd.count <= 4096,
@@ -373,7 +380,7 @@ final class ControlBridge {
 
     static func requiresToken(for command: String) -> Bool {
         command == "send-text" || command == "send-key" || command == "read-text"
-            || command == "workspace-new" || MapControl.commands.contains(command)
+            || command.hasPrefix("workspace-") || MapControl.commands.contains(command)
     }
 
     static func readTextMaxLines(_ value: Any?) -> Int? {
@@ -447,7 +454,11 @@ enum ControlCLIIntegration {
             + "\(command) pane send PANE --text 'pwd' --enter\n"
             + "\(command) pane key PANE down enter\n"
             + "\(command) workspace new --cwd DIR --name NAME\n"
+            + "\(command) workspace pin WORKSPACE_UUID\n"
+            + "\(command) workspace reopen WORKSPACE_UUID\n"
+            + "\(command) workspace assistant WORKSPACE_UUID\n"
             + "```\n\n"
+            + String(localized: "Only change workspaces when asked. Use the workspace UUID from panes list. Verify the directory and assistant flags when names match. The assistant command designates the local Assistant and enables it on launch.") + "\n\n"
             + String(localized: "After input, read the terminal again to verify the result. Ordinary reads and input preserve local workspace selection. Use pane focus PANE only when explicitly asked to switch local focus. External control must be enabled in Glint Settings; if access is unavailable, report that instead of bypassing the switch. The CLI reads its token locally; never print or copy the token.")
     }
 }

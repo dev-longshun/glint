@@ -89,6 +89,11 @@ final class AssistantWorkspaceTests: XCTestCase {
             XCTAssertFalse(store.ensureAssistantWorkspace(directory: dir), "no duplicate")
             XCTAssertEqual(store.workspaces.filter(\.isAssistant).count, 1)
 
+            XCTAssertTrue(assistant.isPinned)
+            store.archiveWorkspace(assistant.id)
+            store.deleteWorkspace(assistant.id, confirm: false)
+            XCTAssertEqual(store.assistantWorkspace?.id, assistant.id)
+            store.setWorkspacePinned(assistant.id, false)
             store.archiveWorkspace(assistant.id)
             XCTAssertNil(store.assistantWorkspace)
             XCTAssertFalse(store.ensureAssistantWorkspace(directory: dir))
@@ -141,9 +146,39 @@ final class AssistantWorkspaceTests: XCTestCase {
                            "the Telegram twin stays pinned without the Assistant")
             XCTAssertFalse(store.regularWorkspaces.contains { $0.id == telegram.id })
 
+            XCTAssertTrue(telegram.isPinned)
+            store.archiveWorkspace(telegram.id)
+            XCTAssertEqual(store.telegramAssistantWorkspace?.id, telegram.id)
+            store.closePinnedWorkspace(telegram.id)
+            XCTAssertNil(store.telegramAssistantWorkspace)
+            store.unarchiveWorkspace(telegram.id)
+            XCTAssertEqual(store.telegramAssistantWorkspace?.id, telegram.id)
+            store.setWorkspacePinned(telegram.id, false)
             store.archiveWorkspace(telegram.id)
             XCTAssertNil(store.telegramAssistantWorkspace)
         }
+    }
+
+    func testManualAssistantPinSurvivesRenameAndExplicitUnpinPersists() throws {
+        var ws = Workspace.fresh(name: "秘书", accentHex: "5E5CE6", symbol: "A")
+        ws.userNamed = true
+        let pane = try XCTUnwrap(ws.selectedTab?.focusedPane)
+        func restored(_ workspace: Workspace) throws -> Workspace {
+            var loaded = try JSONDecoder().decode(Workspace.self, from: JSONEncoder().encode(workspace))
+            loaded.pinManualAssistantIfNeeded()
+            return loaded
+        }
+        XCTAssertFalse(try restored(ws).isPinned, "a matching name alone is not a role")
+        ws.panes[pane]?.workingDirectory = AssistantWorkspace.defaultDirectory.path
+        ws = try restored(ws)
+        XCTAssertTrue(ws.isPinned)
+        XCTAssertFalse(ws.isAssistant)
+        ws.name = "Personal"
+        ws.panes[pane]?.workingDirectory = "/tmp"
+        XCTAssertTrue(try restored(ws).isPinned)
+        ws.panes[pane]?.workingDirectory = AssistantWorkspace.defaultDirectory.path
+        ws.isPinned = false
+        XCTAssertFalse(try restored(ws).isPinned)
     }
 
     func testExistingWorkspaceInAssistantFolderIsAdopted() throws {

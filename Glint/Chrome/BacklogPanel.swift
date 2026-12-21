@@ -507,7 +507,7 @@ struct BacklogProgressButtons: View {
                     .help(Text("The work is done; check it once it's deployed. Frees an in-progress slot, and the workspace stays open."))
             }
             TUIButton("Done") { perform { $0.markDone($1) } }
-            if workspace != nil {
+            if let workspace, !workspace.isPinned {
                 TUIButton("Done and Close") { perform { $0.markDoneAndCloseWorkspace($1, in: store) } }
             }
         }
@@ -534,14 +534,16 @@ struct BacklogStatusMenu: View {
         }
         if item.status.holdsWorkspace, let workspace = BacklogActions.workspace(for: item, in: store) {
             Button("Go to Workspace") { store.revealWorkspaceInMainWindow(workspace.id) }
-            Button("Done and Close") { perform { $0.markDoneAndCloseWorkspace($1, in: store) } }
+            if !workspace.isPinned {
+                Button("Done and Close") { perform { $0.markDoneAndCloseWorkspace($1, in: store) } }
+            }
         }
         if item.status == .todo || item.status.holdsWorkspace {
             Button("Done") { perform { $0.markDone($1) } }
         }
         if item.status == .parked {
             Button("Unpark") { perform { BacklogActions.requestUnpark($1, store: store) } }
-        } else if !item.status.isClosed {
+        } else if !item.status.isClosed, !store.workspaces.contains(where: { $0.id == item.workspace && $0.isPinned }) {
             Button("Park") { perform { BacklogActions.requestPark($1, backlog: $0, store: store) } }
         }
         if !item.status.isClosed, !item.status.holdsWorkspace {
