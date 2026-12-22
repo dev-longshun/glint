@@ -288,6 +288,9 @@ final class BacklogTests: XCTestCase {
                        #"cc "$(cat ~/'.glint/backlog/prompts/165-拼写 一轮'\''s.md')""#)
         XCTAssertEqual(BacklogStart.commandLine("claude", promptFile: URL(fileURLWithPath: "/tmp/a b.md")),
                        #"claude "$(cat '/tmp/a b.md')""#)
+        XCTAssertEqual(BacklogStart.commandLine("agy --dangerously-skip-permissions --model gemini-4-neon-high",
+                                                promptFile: URL(fileURLWithPath: "/tmp/a b.md"), agent: .agy),
+                       #"agy --dangerously-skip-permissions --model gemini-4-neon-high -i "$(cat '/tmp/a b.md')""#)
     }
 
     /// ghostty's initial_input garbles non-ASCII, so a Chinese prompt file

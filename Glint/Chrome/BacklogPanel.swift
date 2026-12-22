@@ -463,6 +463,7 @@ struct BacklogRow: View {
         Divider()
         BacklogStatusMenu(item: item) { action in action(backlog, item) }
         if item.reported == nil, item.status == .todo || (item.status == .doing && workspace == nil) {
+            Button("MN Start") { BacklogActions.requestStart(item, store: store, kind: .agy) }
             Button("CX Start") { BacklogActions.requestStart(item, store: store, kind: .codex) }
             Button("CC Start") { BacklogActions.requestStart(item, store: store, kind: .claude) }
             Button("Pair Start") { BacklogActions.requestStart(item, store: store, kind: .pair) }
@@ -909,6 +910,7 @@ enum BacklogActions {
         switch kind {
         case .claude: result = backlog.start(fresh, in: store, agent: .claude, models: models)
         case .codex: result = backlog.start(fresh, in: store, agent: .codex, models: models)
+        case .agy: result = backlog.start(fresh, in: store, agent: .agy, models: models)
         case .pair: result = backlog.startPair(fresh, in: store, models: models)
         }
         switch result {
@@ -962,11 +964,13 @@ struct TUIStartButton: View {
     @Environment(\.tuiStyle) private var tui
     @AppStorage(BacklogStart.claudeModelListKey) private var claudeModels = BacklogStart.seedModelList(.claude)
     @AppStorage(BacklogStart.codexModelListKey) private var codexModels = BacklogStart.seedModelList(.codex)
+    @AppStorage(BacklogStart.agyModelListKey) private var agyModels = BacklogStart.seedModelList(.agy)
     @StateObject private var menu = StartMenuPanel()
     @Environment(\.startMenuOpenChanged) private var menuOpenChanged
 
     static func title(_ kind: StartKind) -> String {
         switch kind {
+        case .agy: String(localized: "MN Start")
         case .codex: String(localized: "CX Start")
         case .claude: String(localized: "CC Start")
         case .pair: String(localized: "Pair Start")
@@ -1198,6 +1202,7 @@ private struct StartModelMenu: View {
     @AppStorage(StartProviderPreferences.codexKey) private var codexSaved = StartProviderPreferences().encoded
 
     private func providerID(_ agent: StartAgent) -> String? {
+        guard agent != .agy else { return nil }
         let catalog = agent == .claude ? claudeCatalog : codexCatalog
         let preferences = StartProviderPreferences.decode(agent == .claude ? claudeSaved : codexSaved)
         return (agent == .claude ? claudeProvider : codexProvider).selectedID(defaultID: catalog?.defaultID(preferences))
@@ -1206,8 +1211,8 @@ private struct StartModelMenu: View {
     private var claudeModels: [StartModelOption] { BacklogStart.models(.claude) }
     private var codexModels: [StartModelOption] { BacklogStart.models(.codex) }
 
-    private func selection(claude: String? = nil, codex: String? = nil) -> StartModels {
-        StartModels(claude: claude, codex: codex, claudeProvider: claudeProvider, codexProvider: codexProvider)
+    private func selection(claude: String? = nil, codex: String? = nil, agy: String? = nil) -> StartModels {
+        StartModels(claude: claude, codex: codex, agy: agy, claudeProvider: claudeProvider, codexProvider: codexProvider)
     }
 
     var body: some View {
@@ -1215,6 +1220,7 @@ private struct StartModelMenu: View {
             switch kind {
             case .claude: single(.claude)
             case .codex: single(.codex)
+            case .agy: single(.agy)
             case .pair: pair
             }
         }
@@ -1222,8 +1228,9 @@ private struct StartModelMenu: View {
         .padding(.vertical, 10)
         .foregroundStyle(TUIStyle.fg)
         .background(Theme.bgPane)
-        .disabled(claudeCatalog == nil || codexCatalog == nil)
+        .disabled(kind != .agy && (claudeCatalog == nil || codexCatalog == nil))
         .task {
+            guard kind != .agy else { return }
             let catalogs = await Task.detached {
                 (TaskProviderCatalog.load(app: .claude), TaskProviderCatalog.load(app: .codex))
             }.value
@@ -1261,7 +1268,9 @@ private struct StartModelMenu: View {
     private func single(_ agent: StartAgent) -> some View {
         (Text(verbatim: TUIStartButton.title(kind) + " · ") + Text("pick a model"))
             .foregroundStyle(TUIStyle.dim)
-        providerPicker(agent)
+        if agent != .agy {
+            providerPicker(agent)
+        }
         let fallback = BacklogStart.defaultModel(agent)
         let options = BacklogStart.models(agent)
         let width = Self.idWidth(options)
@@ -1274,7 +1283,11 @@ private struct StartModelMenu: View {
             }
             ForEach(options, id: \.self) { option in
                 StartModelRow(option: option, idWidth: width, isDefault: option.model == fallback, marker: nil) {
-                    start(agent == .claude ? selection(claude: option.model) : selection(codex: option.model))
+                    switch agent {
+                    case .claude: start(selection(claude: option.model))
+                    case .codex: start(selection(codex: option.model))
+                    case .agy: start(selection(agy: option.model))
+                    }
                 }
             }
         }

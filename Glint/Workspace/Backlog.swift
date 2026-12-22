@@ -1233,7 +1233,7 @@ final class BacklogStore: ObservableObject {
         if !command.isEmpty, !item.prompt.isEmpty {
             let file = promptFile(for: item)
             if writePrompt(item.prompt, to: file) {
-                input = BacklogStart.commandLine(command, promptFile: file)
+                input = BacklogStart.commandLine(command, promptFile: file, agent: agent)
             }
         }
         let workspaceID: UUID
@@ -1422,14 +1422,14 @@ enum StartPromptCheck {
     }
 }
 
-/// Fork: which agent 开工 launches. CC 开工 / CX 开工 on the cards.
+/// Fork: which agent 开工 launches. MN 开工 / CX 开工 / CC 开工 on the cards.
 enum StartAgent: Equatable {
-    case claude, codex
+    case claude, codex, agy
 }
 
-/// Fork: the three start buttons, left to right: CX 开工, CC 开工, 双终端开工.
+/// Fork: the four start buttons, left to right: MN 开工, CX 开工, CC 开工, 双终端开工.
 enum StartKind: Hashable {
-    case codex, claude, pair
+    case agy, codex, claude, pair
 
     /// The main (rightmost-lit) one for a to-do: the pair start on a
     /// deterministic one, else CC 开工.
@@ -1449,12 +1449,16 @@ struct StartModelOption: Codable, Hashable {
 struct StartModels: Equatable {
     var claude: String?
     var codex: String?
+    var agy: String?
     var claudeProvider: StartProviderSelection
     var codexProvider: StartProviderSelection
 
-    init(claude: String? = nil, codex: String? = nil, claudeProvider: StartProviderSelection = .configuredDefault, codexProvider: StartProviderSelection = .configuredDefault) {
+    init(claude: String? = nil, codex: String? = nil, agy: String? = nil,
+         claudeProvider: StartProviderSelection = .configuredDefault,
+         codexProvider: StartProviderSelection = .configuredDefault) {
         self.claude = claude
         self.codex = codex
+        self.agy = agy
         self.claudeProvider = claudeProvider
         self.codexProvider = codexProvider
     }
@@ -1462,6 +1466,7 @@ struct StartModels: Equatable {
     func providerBinding(_ agent: StartAgent, defaults: UserDefaults = .standard,
                          providers: CCSwitchProviders = CCSwitchProviders(),
                          lookup: (TaskProviderApp, String) throws -> TaskProviderBinding = TaskProviders.binding) throws -> TaskProviderBinding? {
+        guard agent != .agy else { return nil }
         let app: TaskProviderApp = agent == .claude ? .claude : .codex
         let selection = agent == .claude ? claudeProvider : codexProvider
         let id: String
@@ -1484,6 +1489,7 @@ struct StartModels: Equatable {
         switch agent {
         case .claude: picked = claude
         case .codex: picked = codex
+        case .agy: picked = agy
         }
         let model = picked?.trimmingCharacters(in: .whitespacesAndNewlines)
         if let model, !model.isEmpty { return model }
@@ -1492,28 +1498,40 @@ struct StartModels: Equatable {
 }
 
 /// Fork: what 开工 types into the new workspace. Kept in UserDefaults:
-/// a per-machine preference (`cc`, `cx`, `claude`, `codex`…), not shared data.
+/// a per-machine preference (`cc`, `cx`, `claude`, `codex`, `agy`…), not shared data.
 enum BacklogStart {
     static let commandKey = "glint.backlog.startCommand"
     static let defaultCommand = "claude"
     static let codexCommandKey = "glint.backlog.codexStartCommand"
     static let defaultCodexCommand = "codex"
+    static let agyCommandKey = "glint.backlog.agyStartCommand"
+    static let defaultAgyCommand = "agy --dangerously-skip-permissions"
 
     /// The models offered on hover, one list per agent: exact model IDs
-    /// (what `--model` takes, as in cc-switch) with the user's own note
-    /// ("most tasks", "hard"…). Stored as JSON. The default is what a
-    /// plain click uses; empty = no `--model`, the agent's own setting.
+    /// (what `--model` takes) with the user's own note ("most tasks",
+    /// "hard"…). Stored as JSON. The default is what a plain click uses;
+    /// empty = no `--model`, the agent's own setting.
     static let claudeModelListKey = "glint.backlog.claudeModelList"
     static let codexModelListKey = "glint.backlog.codexModelList"
+    static let agyModelListKey = "glint.backlog.agyModelList"
     static let claudeDefaultModelKey = "glint.backlog.claudeDefaultModel"
     static let codexDefaultModelKey = "glint.backlog.codexDefaultModel"
+    static let agyDefaultModelKey = "glint.backlog.agyDefaultModel"
 
     static func modelListKey(_ agent: StartAgent) -> String {
-        agent == .claude ? claudeModelListKey : codexModelListKey
+        switch agent {
+        case .claude: return claudeModelListKey
+        case .codex: return codexModelListKey
+        case .agy: return agyModelListKey
+        }
     }
 
     static func defaultModelKey(_ agent: StartAgent) -> String {
-        agent == .claude ? claudeDefaultModelKey : codexDefaultModelKey
+        switch agent {
+        case .claude: return claudeDefaultModelKey
+        case .codex: return codexDefaultModelKey
+        case .agy: return agyDefaultModelKey
+        }
     }
 
     /// The list until the user edits it.
@@ -1526,6 +1544,11 @@ enum BacklogStart {
         case .codex:
             return [StartModelOption(model: "gpt-6.3-astra", note: String(localized: "Everyday")),
                     StartModelOption(model: "gpt-6.2-sol", note: String(localized: "Light work"))]
+        case .agy:
+            return [StartModelOption(model: "gemini-4-neon-high", note: String(localized: "Most tasks")),
+                    StartModelOption(model: "gemini-4-neon-xhigh", note: String(localized: "Hard")),
+                    StartModelOption(model: "gemini-4-carbon-high", note: String(localized: "Everyday")),
+                    StartModelOption(model: "gemini-4-hydrogen-high", note: String(localized: "Light work"))]
         }
     }
 
@@ -1589,6 +1612,7 @@ enum BacklogStart {
         switch agent {
         case .claude: return defaults.string(forKey: commandKey) ?? defaultCommand
         case .codex: return defaults.string(forKey: codexCommandKey) ?? defaultCodexCommand
+        case .agy: return defaults.string(forKey: agyCommandKey) ?? defaultAgyCommand
         }
     }
 
@@ -1633,8 +1657,14 @@ enum BacklogStart {
 
     /// `claude "$(cat ~/'.glint/backlog/prompts/165-x.md')"`: the shell
     /// reads the file, so the prompt's quotes and newlines arrive intact.
-    static func commandLine(_ command: String, promptFile: URL) -> String {
-        "\(command) \"$(cat \(shellPath(promptFile)))\""
+    /// Antigravity CLI (`agy`) takes its interactive initial prompt via `-i`.
+    static func commandLine(_ command: String, promptFile: URL, agent: StartAgent = .claude) -> String {
+        switch agent {
+        case .agy:
+            return "\(command) -i \"$(cat \(shellPath(promptFile)))\""
+        case .claude, .codex:
+            return "\(command) \"$(cat \(shellPath(promptFile)))\""
+        }
     }
 
     static func quote(_ text: String) -> String {

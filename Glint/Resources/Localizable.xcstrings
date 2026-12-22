@@ -5997,6 +5997,17 @@
         }
       }
     },
+    "Resumed Antigravity panes relaunch with `--dangerously-skip-permissions`, even if the pane was started without it or its flags weren't recorded (e.g. right after upgrading).": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "恢复的 Antigravity 窗格一律带 `--dangerously-skip-permissions` 启动，即使该窗格当初没带这个参数，或参数没被记录下来（例如刚升级完）。"
+          }
+        }
+      }
+    },
     "Resumed Claude panes relaunch with `--dangerously-skip-permissions`, even if the pane was started without it or its flags weren't recorded (e.g. right after upgrading).": {
       "extractionState": "manual",
       "localizations": {
@@ -11268,6 +11279,17 @@
         }
       }
     },
+    "MN Start": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MN 开工"
+          }
+        }
+      }
+    },
     "CX Start": {
       "localizations": {
         "zh-Hans": {
@@ -11334,6 +11356,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "CC 开工会新开工作区，运行这条命令并把提示词作为第一条消息，例如 claude、cc。留空则改为复制提示词。双终端开工也用它启动 Claude（禁用 Edit 和 Write），由它指挥 Codex 并验收。"
+          }
+        }
+      }
+    },
+    "Command for MN Start": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MN 开工运行的命令"
+          }
+        }
+      }
+    },
+    "MN Start runs Antigravity CLI with the prompt via -i, e.g. agy --dangerously-skip-permissions. Leave empty to copy the prompt instead.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MN 开工用这条命令通过 -i 带上提示词启动 Antigravity CLI，默认开启 Turbo 模式（agy --dangerously-skip-permissions）。留空则改为复制提示词。"
           }
         }
       }
@@ -11420,6 +11464,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "CC 开工可选的模型"
+          }
+        }
+      }
+    },
+    "Models for MN Start": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MN 开工可选的模型"
+          }
+        }
+      }
+    },
+    "Exact model IDs (from agy models), each with a note on when to use it. Rest the pointer on MN Start to pick one; a plain click uses the default. Glint adds --model to the command.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "写具体型号（可运行 agy models 查看），每个配一句什么时候用。鼠标停在「MN 开工」上可从中挑一个，直接点按钮用默认模型。Glint 会在命令后加 --model。"
           }
         }
       }

@@ -8,10 +8,13 @@ struct AssistantCard: View {
     @ObservedObject private var backlog = BacklogStore.shared
     @AppStorage(BacklogStart.commandKey) private var startCommand = BacklogStart.defaultCommand
     @AppStorage(BacklogStart.codexCommandKey) private var codexCommand = BacklogStart.defaultCodexCommand
+    @AppStorage(BacklogStart.agyCommandKey) private var agyCommand = BacklogStart.defaultAgyCommand
     @AppStorage(BacklogStart.claudeModelListKey) private var claudeModels = BacklogStart.seedModelList(.claude)
     @AppStorage(BacklogStart.codexModelListKey) private var codexModels = BacklogStart.seedModelList(.codex)
+    @AppStorage(BacklogStart.agyModelListKey) private var agyModels = BacklogStart.seedModelList(.agy)
     @AppStorage(BacklogStart.claudeDefaultModelKey) private var claudeDefault = BacklogStart.seedDefaultModel(.claude)
     @AppStorage(BacklogStart.codexDefaultModelKey) private var codexDefault = BacklogStart.seedDefaultModel(.codex)
+    @AppStorage(BacklogStart.agyDefaultModelKey) private var agyDefault = BacklogStart.seedDefaultModel(.agy)
 
     var body: some View {
         SettingsCard("Assistant",
@@ -79,6 +82,20 @@ struct AssistantCard: View {
             }
             StartModelListEditor(text: $codexModels, placeholder: "gpt-6.3-astra")
             StartProviderSettings(app: .codex)
+            SettingsDivider()
+            SettingsRow("Command for MN Start",
+                        subtitle: "MN Start runs Antigravity CLI with the prompt via -i, e.g. agy --dangerously-skip-permissions. Leave empty to copy the prompt instead.") {
+                TextField("", text: $agyCommand, prompt: Text("Copy only"))
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(.body, design: .monospaced))
+                    .frame(width: 240)
+            }
+            SettingsDivider()
+            SettingsRow("Models for MN Start",
+                        subtitle: "Exact model IDs (from agy models), each with a note on when to use it. Rest the pointer on MN Start to pick one; a plain click uses the default. Glint adds --model to the command.") {
+                defaultPicker(list: agyModels, selection: $agyDefault)
+            }
+            StartModelListEditor(text: $agyModels, placeholder: "gemini-4-neon-high")
         }
         .onAppear { backlog.reload() }
     }

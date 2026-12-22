@@ -12,7 +12,11 @@ final class PairStartTests: XCTestCase {
         XCTAssertEqual(BacklogStart.launchCommand("codex --no-daemon -a never", agent: .codex), "codex --no-daemon -a never")
         XCTAssertEqual(BacklogStart.launchCommand("", agent: .codex), "", "empty = copy the prompt")
         XCTAssertEqual(BacklogStart.launchCommand("cc", agent: .claude), "cc")
+        XCTAssertEqual(BacklogStart.launchCommand("agy --dangerously-skip-permissions", agent: .agy),
+                       "agy --dangerously-skip-permissions")
         XCTAssertEqual(BacklogStart.savedCommand(.codex, UserDefaults(suiteName: "pair-\(UUID().uuidString)")!), "codex")
+        XCTAssertEqual(BacklogStart.savedCommand(.agy, UserDefaults(suiteName: "pair-\(UUID().uuidString)")!),
+                       "agy --dangerously-skip-permissions")
     }
 
     func testReviewerPromptComesBeforeTheVariadicFlag() {
@@ -118,7 +122,12 @@ final class PairStartTests: XCTestCase {
         XCTAssertEqual(BacklogStart.models(.claude, defaults).map(\.model),
                        ["claude-opus-5-5", "claude-fable-5-2", "claude-sonnet-5-5"], "exact IDs until edited")
         XCTAssertEqual(BacklogStart.models(.codex, defaults).map(\.model), ["gpt-6.3-astra", "gpt-6.2-sol"])
+        XCTAssertEqual(BacklogStart.models(.agy, defaults).map(\.model),
+                       ["gemini-4-neon-high", "gemini-4-neon-xhigh", "gemini-4-carbon-high", "gemini-4-hydrogen-high"])
         XCTAssertEqual(StartModels().resolved(.claude, defaults), "claude-opus-5-5")
+        XCTAssertEqual(StartModels().resolved(.agy, defaults), "gemini-4-neon-high")
+        XCTAssertEqual(StartModels(agy: "gemini-4-carbon-high").resolved(.agy, defaults), "gemini-4-carbon-high")
+        XCTAssertNil(try StartModels().providerBinding(.agy, defaults: defaults), "MN Start never binds CC Switch providers")
         defaults.set("", forKey: BacklogStart.claudeDefaultModelKey)
         XCTAssertNil(StartModels().resolved(.claude, defaults), "not set = the agent's own setting")
         defaults.set("sonnet", forKey: BacklogStart.claudeDefaultModelKey)

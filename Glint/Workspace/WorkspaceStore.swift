@@ -1391,7 +1391,7 @@ final class WorkspaceStore: ObservableObject {
     }
 
     /// Same as `restoreClaudeSession` but for Antigravity CLI — feeds `agy --continue` / `agy --conversation <id>`.
-    var restoreAgySession: Bool = (UserDefaults.standard.object(forKey: "glint.restoreAgySession") as? Bool) ?? false {
+    @Published var restoreAgySession: Bool = (UserDefaults.standard.object(forKey: "glint.restoreAgySession") as? Bool) ?? false {
         didSet { UserDefaults.standard.set(restoreAgySession, forKey: "glint.restoreAgySession") }
     }
 
@@ -1411,6 +1411,11 @@ final class WorkspaceStore: ObservableObject {
     /// Same as `restoreClaudeSkipPermissions` but for Grok — feeds `--always-approve`.
     @Published var restoreGrokSkipPermissions: Bool = (UserDefaults.standard.object(forKey: "glint.restoreGrokSkipPermissions") as? Bool) ?? false {
         didSet { UserDefaults.standard.set(restoreGrokSkipPermissions, forKey: "glint.restoreGrokSkipPermissions") }
+    }
+
+    /// Same as `restoreClaudeSkipPermissions` but for Antigravity CLI — feeds `--dangerously-skip-permissions`.
+    @Published var restoreAgySkipPermissions: Bool = (UserDefaults.standard.object(forKey: "glint.restoreAgySkipPermissions") as? Bool) ?? false {
+        didSet { UserDefaults.standard.set(restoreAgySkipPermissions, forKey: "glint.restoreAgySkipPermissions") }
     }
 
     /// Maps each agent kind to the @Published toggle that gates its
@@ -1441,6 +1446,7 @@ final class WorkspaceStore: ObservableObject {
         .claude: \.restoreClaudeSkipPermissions,
         .codex:  \.restoreCodexSkipPermissions,
         .grok:   \.restoreGrokSkipPermissions,
+        .agy:    \.restoreAgySkipPermissions,
     ]
 
     private func alwaysSkipPermissionsOnRestore(for kind: PaneAgentKind) -> Bool {

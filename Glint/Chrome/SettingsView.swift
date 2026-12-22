@@ -2033,6 +2033,13 @@ private struct AgentsPane: View {
                     .toggleStyle(.switch).labelsHidden()
             }
             SettingsDivider()
+            SettingsRow("Always skip permission prompts on resume",
+                        subtitle: "Resumed Antigravity panes relaunch with `--dangerously-skip-permissions`, even if the pane was started without it or its flags weren't recorded (e.g. right after upgrading).") {
+                Toggle("", isOn: $store.restoreAgySkipPermissions)
+                    .toggleStyle(.switch).labelsHidden()
+            }
+            .disabled(!store.restoreAgySession)
+            SettingsDivider()
             SettingsRow("Hook config",
                         subtitle: "A named entry in the hooks document agy shares between TUI and backend. Only reports when Glint's pane environment variables are present, so an agy session outside Glint is a no-op.") {
                 Text("~/.gemini/config/hooks.json")

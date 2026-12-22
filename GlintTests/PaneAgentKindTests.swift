@@ -298,6 +298,10 @@ final class PaneAgentKindTests: XCTestCase {
                        "grok --always-approve --resume abc-123\n")
         XCTAssertEqual(PaneAgentKind.grok.restoreCommand(sessionId: nil, launchFlags: ["--always-approve"]),
                        "grok --always-approve --continue\n")
+        XCTAssertEqual(PaneAgentKind.agy.restoreCommand(sessionId: "abc-123", launchFlags: ["--dangerously-skip-permissions"]),
+                       "agy --dangerously-skip-permissions --conversation abc-123\n")
+        XCTAssertEqual(PaneAgentKind.agy.restoreCommand(sessionId: nil, launchFlags: ["--dangerously-skip-permissions", "--mode", "auto"]),
+                       "agy --dangerously-skip-permissions --mode auto --continue\n")
     }
 
     func testRestoreCommandCodexHomeAndFlagsCompose() {
@@ -322,11 +326,11 @@ final class PaneAgentKindTests: XCTestCase {
     func testSkipPermissionFlagsSurviveEachAgentsWhitelist() throws {
         // restoreCommand re-filters flags; a forced flag it dropped would
         // silently resume in the CLI's default mode.
-        for kind in [PaneAgentKind.claude, .codex, .grok] {
+        for kind in [PaneAgentKind.claude, .codex, .grok, .agy] {
             let forced = try XCTUnwrap(kind.skipPermissionFlags)
             XCTAssertEqual(kind.permissionFlags(fromArguments: forced), forced, "\(kind)")
         }
-        for kind in [PaneAgentKind.opencode, .devin, .omp, .pi, .agy] {
+        for kind in [PaneAgentKind.opencode, .devin, .omp, .pi] {
             XCTAssertNil(kind.skipPermissionFlags, "\(kind)")
         }
     }
@@ -340,6 +344,8 @@ final class PaneAgentKindTests: XCTestCase {
                        ["--dangerously-skip-permissions"])
         XCTAssertEqual(WorkspaceStore.restoreLaunchFlags(for: .grok, captured: [], alwaysSkip: true),
                        ["--always-approve"])
+        XCTAssertEqual(WorkspaceStore.restoreLaunchFlags(for: .agy, captured: ["--mode", "plan", "--sandbox"], alwaysSkip: true),
+                       ["--dangerously-skip-permissions"])
     }
 
     func testRestoreLaunchFlagsKeepsRecordedFlagsWhenOffOrUnsupported() {

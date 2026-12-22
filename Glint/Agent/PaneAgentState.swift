@@ -224,7 +224,7 @@ enum PaneAgentKind: String, Codable {
             // multiple agy panes in one workspace land back in their own
             // sessions instead of the most-recent one. Falls back to
             // `--continue` (resume the most-recent) when no id was captured.
-            return validated.map { "agy --conversation \($0)\n" } ?? "agy --continue\n"
+            return validated.map { "agy \(f)--conversation \($0)\n" } ?? "agy \(f)--continue\n"
         }
     }
 
@@ -274,7 +274,13 @@ enum PaneAgentKind: String, Codable {
                 LaunchFlagSpec(name: "--permission-mode", takesValue: true),
                 LaunchFlagSpec(name: "--sandbox", takesValue: true),
             ]
-        case .opencode, .devin, .omp, .pi, .agy:
+        case .agy:
+            return [
+                LaunchFlagSpec(name: "--dangerously-skip-permissions"),
+                LaunchFlagSpec(name: "--mode", takesValue: true),
+                LaunchFlagSpec(name: "--sandbox"),
+            ]
+        case .opencode, .devin, .omp, .pi:
             return []
         }
     }
@@ -288,7 +294,8 @@ enum PaneAgentKind: String, Codable {
         case .claude: return ["--dangerously-skip-permissions"]
         case .codex:  return ["--dangerously-bypass-approvals-and-sandbox"]
         case .grok:   return ["--always-approve"]
-        case .opencode, .devin, .omp, .pi, .agy: return nil
+        case .agy:    return ["--dangerously-skip-permissions"]
+        case .opencode, .devin, .omp, .pi: return nil
         }
     }
 

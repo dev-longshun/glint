@@ -457,8 +457,8 @@ struct BacklogNewView: View {
     }
 }
 
-/// Fork: `通过并 [CX 开工] [CC 开工] [双终端开工]` at the foot of the review
-/// and new-to-do cards. Same three buttons, order and highlighted one as a
+/// Fork: `通过并 [MN 开工] [CX 开工] [CC 开工] [双终端开工]` at the foot of the review
+/// and new-to-do cards. Same four buttons, order and highlighted one as a
 /// 待办 card; ⌘↩ goes with the highlighted one.
 struct StartKindButtons: View {
     var lead: LocalizedStringKey?
@@ -469,6 +469,7 @@ struct StartKindButtons: View {
     var body: some View {
         HStack(spacing: 6) {
             if let lead { Text(lead).foregroundStyle(TUIStyle.dim) }
+            button(.agy)
             button(.codex)
             button(.claude)
             button(.pair)
