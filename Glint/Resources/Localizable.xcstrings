@@ -3567,13 +3567,13 @@
         }
       }
     },
-    "Glint registers a named hook entry (\"glint\") in the hooks.json the Antigravity CLI (agy) shares between its TUI and backend, so sessions report thinking, tool calls, and turn completion. Every other hook in that file is preserved; uninstall removes only Glint's entry. Approval prompts stay in agy's own UI (it has no permission hook), so panes never show a needs-approval state.": {
+    "Glint adds its own entry to ~/.gemini/config/hooks.json to track tool calls and turn progress. Supported versions of agy also report when you need to approve an action or answer a question. Uninstalling removes only Glint’s entry.": {
       "extractionState": "manual",
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "Glint 会在 Antigravity CLI（agy）的 TUI 与后端共享的 hooks.json 里注册一个命名条目（\"glint\"），让会话上报思考中、工具调用和回合结束。该文件中的其它 hook 全部保留；卸载只移除 Glint 的条目。审批确认保留在 agy 自己的界面里（它没有权限 hook），因此窗格不会显示「等待确认」状态。"
+            "value": "Glint 在 ~/.gemini/config/hooks.json 中添加自己的条目，用于跟踪工具调用和回合进度。支持终端状态上报的 agy 版本还会在需要你确认操作或回答问题时提醒你。卸载时只移除 Glint 的条目。"
           }
         }
       }

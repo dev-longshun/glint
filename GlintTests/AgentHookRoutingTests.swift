@@ -495,6 +495,26 @@ final class AgentHookRoutingTests: XCTestCase {
         XCTAssertEqual(decoded?["hook"], "PreToolUse")
     }
 
+    func testReporterMapsAgyToolAndTurnEvents() throws {
+        let pane = "\(UUID().uuidString):0"
+        for (hook, field, expected) in [
+            ("PreInvocation", #""invocationNum":0"#, "UserPromptSubmit"),
+            ("PreInvocation", #""invocationNum":1"#, "PreInvocation"),
+            ("PreToolUse", #""toolCall":{"name":"ask_question"}"#, "NeedsReply"),
+            ("PostToolUse", #""toolCall":{"name":"ask_question"}"#, "PostToolUse"),
+            ("PreToolUse", #""toolCall":{"name":"run_command"}"#, "PreToolUse"),
+            ("Stop", #""terminationReason":"ERROR""#, "StopFailure"),
+            ("Stop", #""terminationReason":"NO_TOOL_CALL""#, "Stop")
+        ] {
+            let decoded = try runReporter(
+                hook: hook, agent: "agy", pane: pane,
+                stdinJSON: #"{"conversationId":"agy-session",\#(field)}"#,
+                extraEnv: nil, expectSocketTraffic: true
+            )
+            XCTAssertEqual(decoded, ["agent": "agy", "pane": pane, "session": "agy-session", "hook": expected])
+        }
+    }
+
     func testReporterRemapsCodexRequestUserInputToNeedsReply() throws {
         let decoded = try runReporter(
             hook: "PreToolUse",

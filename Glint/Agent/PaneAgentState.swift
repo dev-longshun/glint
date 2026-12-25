@@ -1,26 +1,32 @@
 import Foundation
 import Darwin
 
-/// Codex emits OSC 7501 in the TUI, so these states belong to the PTY
-/// displaying the session even when the turn runs in a shared daemon.
-enum CodexProgramStatus: String {
-    case idle = "idle:app=codex"
-    case working = "working:app=codex"
-    case permission = "blocked:app=codex:kind=permission"
-    case question = "blocked:app=codex:kind=question"
-    case auth = "blocked:app=codex:kind=auth"
-    case done = "done:app=codex"
-    case error = "error:app=codex"
-    case clear
+/// OSC 7501 belongs to the interactive CLI, even if hooks run in a shared server.
+enum AgentProgramStatus: String {
+    case idle, working, permission, question, auth, done, error, clear
+
+    var hook: String {
+        switch self {
+        case .idle, .clear: return "SessionStart"
+        case .working: return "UserPromptSubmit"
+        case .permission: return "PermissionRequest"
+        case .question, .auth: return "NeedsReply"
+        case .done: return "Stop"
+        case .error: return "StopFailure"
+        }
+    }
+
+    func acceptsHook(_ hook: String) -> Bool {
+        self == .working && ["PreToolUse", "PostToolUse", "PreCompact", "PreInvocation"].contains(hook)
+    }
 }
 
-/// Reads just the Codex status OSCs from raw PTY output. A read may split a
-/// sequence at any byte. Retain only an in-progress candidate, with a fixed cap.
-final class CodexProgramStatusStream {
+/// Both CLIs use OSC 7501. A PTY read can split the frame at any byte.
+final class AgentProgramStatusStream {
     private static let header = Array("\u{1B}]7501;state=".utf8)
     private var pending: [UInt8] = []
 
-    func consume(_ bytes: UnsafeBufferPointer<UInt8>, emit: (CodexProgramStatus) -> Void) {
+    func consume(_ bytes: UnsafeBufferPointer<UInt8>, emit: (PaneAgentKind?, AgentProgramStatus) -> Void) {
         guard let base = bytes.baseAddress else { return }
         let header = Self.header
         var offset = 0
@@ -42,17 +48,55 @@ final class CodexProgramStatusStream {
             }
             if (byte == 0x07 && pending.last != 0x1B) || (byte == 0x5C && pending.last == 0x1B) {
                 if byte == 0x5C { pending.removeLast() }
-                if let status = CodexProgramStatus(rawValue: String(decoding: pending.dropFirst(header.count), as: UTF8.self)) {
-                    emit(status)
-                }
+                decode(pending.dropFirst(header.count), emit: emit)
                 pending.removeAll(keepingCapacity: true)
-            } else if pending.last == 0x1B || pending.count >= 96 {
+            } else if pending.last == 0x1B || pending.count >= 4096 {
                 let startsNewOSC = pending.last == 0x1B && byte == 0x5D
                 restart(at: byte)
                 if startsNewOSC { pending = [0x1B, 0x5D] }
             } else {
                 pending.append(byte)
             }
+        }
+    }
+
+    // agy puts kind before app and may append base64 msg/title fields.
+    // Never decode those fields into pane details or notifications.
+    private func decode(_ payload: ArraySlice<UInt8>, emit: (PaneAgentKind?, AgentProgramStatus) -> Void) {
+        let fields = payload.split(separator: 0x3A, omittingEmptySubsequences: false)
+        guard let first = fields.first else { return }
+        let state = String(decoding: first, as: UTF8.self)
+        if state == "clear", fields.count == 1 {
+            emit(nil, .clear)
+            return
+        }
+        var agent: PaneAgentKind?
+        var reason: String?
+        for field in fields.dropFirst() {
+            if field.starts(with: "app=".utf8) {
+                guard agent == nil else { return }
+                switch String(decoding: field.dropFirst(4), as: UTF8.self) {
+                case "codex": agent = .codex
+                case "antigravity": agent = .agy
+                default: return
+                }
+            } else if field.starts(with: "kind=".utf8) {
+                guard reason == nil else { return }
+                reason = String(decoding: field.dropFirst(5), as: UTF8.self)
+            }
+        }
+        guard let agent else { return }
+        switch state {
+        case "blocked":
+            switch reason {
+            case "permission": emit(agent, .permission)
+            case "auth": emit(agent, .auth)
+            case "question": emit(agent, .question)
+            default: if agent == .agy { emit(agent, .question) }
+            }
+        case "idle", "working", "done", "error", "clear":
+            if let status = AgentProgramStatus(rawValue: state) { emit(agent, status) }
+        default: break
         }
     }
 

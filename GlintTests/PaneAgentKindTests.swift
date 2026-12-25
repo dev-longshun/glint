@@ -37,8 +37,8 @@ final class PaneAgentKindTests: XCTestCase {
     }
 
     func testCodexProgramStatusCanSpanPTYReads() {
-        let parser = CodexProgramStatusStream()
-        var states: [CodexProgramStatus] = []
+        let parser = AgentProgramStatusStream()
+        var states: [AgentProgramStatus] = []
         let chunks = [
             "unrelated output\u{1B}]75",
             "01;state=work",
@@ -50,9 +50,43 @@ final class PaneAgentKindTests: XCTestCase {
             "\u{1B}]7501;state=clear\u{1B}\\",
         ]
         for chunk in chunks {
-            Array(chunk.utf8).withUnsafeBufferPointer { parser.consume($0) { states.append($0) } }
+            Array(chunk.utf8).withUnsafeBufferPointer {
+                parser.consume($0) { kind, status in
+                    XCTAssertEqual(kind, status == .clear ? nil : .codex)
+                    states.append(status)
+                }
+            }
         }
         XCTAssertEqual(states, [.working, .permission, .done, .clear])
+    }
+
+    func testAgyProgramStatusWithMetadataAndSplitFrames() {
+        let parser = AgentProgramStatusStream()
+        var states: [AgentProgramStatus] = []
+        let frames = [
+            "blocked:kind=auth:app=antigravity:msg=U2lnbiBpbiByZXF1aXJlZA==",
+            "idle:app=antigravity",
+            "working:app=antigravity:title=" + String(repeating: "A", count: 200),
+            "blocked:kind=permission:app=antigravity:msg=VHJ1c3QgdGhpcyBmb2xkZXI/",
+            "blocked:app=antigravity:kind=question",
+            "blocked:app=codex:app=antigravity:kind=permission",
+            "blocked:kind=permission:app=other",
+            "blocked:kind=question",
+            "working:app=antigravity:msg=" + String(repeating: "A", count: 5000),
+            "error:app=antigravity",
+            "done:app=antigravity"
+        ]
+        for frame in frames {
+            for byte in "\u{1B}]7501;state=\(frame)\u{1B}\\".utf8 {
+                [byte].withUnsafeBufferPointer {
+                    parser.consume($0) { kind, status in
+                        XCTAssertEqual(kind, .agy)
+                        states.append(status)
+                    }
+                }
+            }
+        }
+        XCTAssertEqual(states, [.auth, .idle, .working, .permission, .question, .error, .done])
     }
 
     // MARK: displayName

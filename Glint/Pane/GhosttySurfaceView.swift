@@ -132,19 +132,19 @@ final class GhosttySurfaceView: NSView, NSTextInputClient {
     var remotePath: String?
 
     private var reportedCodexThread: (pid: Int32, thread: CodexTerminalThread)?
-    private var codexStatusStream: CodexProgramStatusStream?
-    private var codexStatus: (pid: Int32, status: CodexProgramStatus)?
+    private var programStatusStream: AgentProgramStatusStream?
+    private var programStatus: (pid: Int32, kind: PaneAgentKind, status: AgentProgramStatus)?
 
-    var liveCodexProgramStatus: CodexProgramStatus? {
-        guard let update = codexStatus, update.pid == foregroundProcessID else { return nil }
-        return update.status
+    var liveProgramStatus: (kind: PaneAgentKind, status: AgentProgramStatus)? {
+        guard let update = programStatus, update.pid == foregroundProcessID else { return nil }
+        return (update.kind, update.status)
     }
 
-    func acceptCodexProgramStatus(_ status: CodexProgramStatus) -> Bool {
+    func acceptProgramStatus(_ status: AgentProgramStatus, kind: PaneAgentKind) -> Bool {
         guard let pid = foregroundProcessID,
-              WorkspaceStore.agentKind(named: foregroundProcessName() ?? "") == .codex,
-              status != .clear || pid == codexStatus?.pid else { return false }
-        codexStatus = status == .clear ? nil : (pid, status)
+              WorkspaceStore.agentKind(named: foregroundProcessName() ?? "") == kind,
+              status != .clear || (pid == programStatus?.pid && kind == programStatus?.kind) else { return false }
+        programStatus = status == .clear ? nil : (pid, kind, status)
         return true
     }
 
@@ -556,6 +556,17 @@ final class GhosttySurfaceView: NSView, NSTextInputClient {
         var envPairs: [(UnsafeMutablePointer<CChar>, UnsafeMutablePointer<CChar>)] = []
         if let pk = paneKey { envPairs.append((strdup("GLINT_PANE_ID"), strdup(pk))) }
         if let sock = agentSocketPath { envPairs.append((strdup("GLINT_AGENT_SOCK"), strdup(sock))) }
+        // GhosttyKit doesn't answer agy's OSC 7501 capability query. Request
+        // status only, without command previews or conversation titles.
+        if paneKey != nil {
+            let env = ProcessInfo.processInfo.environment
+            if env["AGY_CLI_OSC7501"] == nil {
+                envPairs.append((strdup("AGY_CLI_OSC7501"), strdup("on")))
+            }
+            if env["AGY_CLI_OSC7501_MESSAGES"] == nil {
+                envPairs.append((strdup("AGY_CLI_OSC7501_MESSAGES"), strdup("brief")))
+            }
+        }
         defer { envPairs.forEach { free($0.0); free($0.1) } }
 
         // Reserve a top inset for the floating-island header when this pane
@@ -596,7 +607,7 @@ final class GhosttySurfaceView: NSView, NSTextInputClient {
             return
         }
         self.surface = s
-        codexStatusStream = CodexProgramStatusStream()
+        programStatusStream = AgentProgramStatusStream()
         ghostty_surface_set_pty_tee_v2_cb(
             s,
             terminalOutputTeeCallback,
@@ -1264,8 +1275,8 @@ final class GhosttySurfaceView: NSView, NSTextInputClient {
         reportedCodexThread = nil
         surface = nil
         ghostty_surface_free(s)
-        codexStatusStream = nil
-        codexStatus = nil
+        programStatusStream = nil
+        programStatus = nil
         pendingVisibleRedraw = false
         pendingRestoreData = nil
         markedTextValue = NSAttributedString(string: "")
@@ -2945,11 +2956,11 @@ final class GhosttySurfaceView: NSView, NSTextInputClient {
         )
         // Ghostty serializes tee callbacks for a surface. Parse synchronously
         // while its memory is valid and dispatch only the small status value.
-        guard let stream = codexStatusStream else { return }
-        stream.consume(UnsafeBufferPointer(start: bytes, count: Int(count))) { status in
+        guard let stream = programStatusStream else { return }
+        stream.consume(UnsafeBufferPointer(start: bytes, count: Int(count))) { kind, status in
             DispatchQueue.main.async { [weak self, weak stream] in
-                guard let self, let stream, self.codexStatusStream === stream else { return }
-                WorkspaceStore.current?.handleCodexProgramStatus(status, from: self)
+                guard let self, let stream, self.programStatusStream === stream else { return }
+                WorkspaceStore.current?.handleProgramStatus(status, reportedKind: kind, from: self)
             }
         }
     }

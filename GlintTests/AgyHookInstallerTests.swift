@@ -33,7 +33,7 @@ final class AgyHookInstallerTests: XCTestCase {
         )
         // agy has no permission-prompt hook (approvals are TUI-native) and no
         // UserPromptSubmit — the reporter remaps the turn's first
-        // PreInvocation (invocationNum == 1) to UserPromptSubmit instead.
+        // PreInvocation (invocationNum == 0) to UserPromptSubmit instead.
         XCTAssertFalse(AgyHookInstaller.hookEvents.contains("PermissionRequest"))
         XCTAssertFalse(AgyHookInstaller.hookEvents.contains("UserPromptSubmit"))
     }
@@ -134,6 +134,113 @@ final class AgyHookInstallerTests: XCTestCase {
         AgyHookInstaller.uninstall(hooksURL: hooksURL)
 
         XCTAssertFalse(FileManager.default.fileExists(atPath: hooksURL.path))
+    }
+
+    func testDisabledEntryDoesNotEnableTerminalStatus() throws {
+        let disabled = #"{"glint":{"enabled":false,"Stop":[{"command":"glint-report.sh Stop agy"}]}}"#
+        try Data(disabled.utf8).write(to: hooksURL)
+        XCTAssertFalse(AgyHookInstaller.isInstalled(hooksURL: hooksURL))
+        XCTAssertTrue(AgyHookInstaller.isInstalled(hooksURL: hooksURL, includingDisabled: true))
+    }
+
+    @MainActor
+    func testAgyPromptSurvivesHooksAndSelectionUntilTerminalResumes() throws {
+        // A local foreground process replays the CLI frames through Ghostty.
+        // No agy account, network, model call or real approval is involved.
+        let cli = tempDir.appendingPathComponent("agy")
+        let source = tempDir.appendingPathComponent("frames.c")
+        try #"""
+        #include <stdio.h>
+        int main(int argc, char **argv) {
+            for (int i = 1; i < argc; ++i) {
+                printf("\033]7501;state=%s:app=antigravity\007", argv[i]);
+                fflush(stdout);
+                if (getchar() == EOF) break;
+            }
+        }
+        """#.write(to: source, atomically: true, encoding: .utf8)
+        let compiler = Process()
+        compiler.executableURL = URL(fileURLWithPath: "/usr/bin/clang")
+        compiler.arguments = [source.path, "-o", cli.path]
+        try compiler.run()
+        compiler.waitUntilExit()
+        XCTAssertEqual(compiler.terminationStatus, 0)
+        let store = WorkspaceStore(activity: PaneActivityStore())
+        store.agyHooksInstalled = true
+        var ws = Workspace.fresh(name: "Test", accentHex: "5E5CE6", symbol: "T")
+        let pane = try XCTUnwrap(ws.selectedTab?.focusedPane)
+        let key = WorkspaceStore.WorkspacePaneKey(workspace: ws.id, pane: pane)
+        ws.panes[pane]?.startupCommand = "./agy working blocked:kind=permission blocked:kind=question working error idle"
+        store.workspaces = [ws]
+        store.selectedWorkspaceID = ws.id
+        let view = store.surfaceView(workspaceID: ws.id, paneID: pane, cwd: tempDir.path)
+        XCTAssertTrue(view.ensureLiveForWebRemoteControl())
+        defer { view.closeForBacklogPark() }
+
+        func expect(_ status: AgentProgramStatus, _ paneStatus: PaneAgentStatus, line: UInt = #line) throws {
+            if view.liveProgramStatus != nil { view.injectKey(.special(keycode: 36)) }
+            let deadline = Date().addingTimeInterval(5)
+            while view.liveProgramStatus?.status != status && Date() < deadline {
+                RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+            }
+            let live = try XCTUnwrap(view.liveProgramStatus, line: line)
+            XCTAssertEqual(live.status, status, line: line)
+            XCTAssertEqual(store.paneAgentState[key]?.kind, .agy, line: line)
+            XCTAssertEqual(store.paneAgentState[key]?.status, paneStatus, line: line)
+            XCTAssertEqual(store.agentStatusSummary(for: ws), paneStatus, line: line)
+        }
+        try expect(.working, .thinking)
+        let handle = WorkspaceStore.paneHandle(key)
+        func hook(_ name: String) {
+            store.handleAgentEvent(["pane": handle, "agent": "agy", "hook": name, "session": "agy-session"])
+        }
+        store.handleProgramStatus(.permission, reportedKind: .codex, from: view)
+        XCTAssertEqual(store.paneAgentState[key]?.status, .thinking)
+        hook("PreToolUse")
+        XCTAssertEqual(store.paneAgentState[key]?.status, .tool)
+        try expect(.permission, .needsPermission)
+        store.handlePaneReturn(["pane": handle])
+        hook("PostToolUse")
+        hook("PreInvocation")
+        hook("NeedsReply")
+        XCTAssertEqual(store.paneAgentState[key]?.status, .needsPermission)
+        XCTAssertEqual(store.workspaces[0].panes[pane]?.sessionIds["agy"], "agy-session")
+        try expect(.question, .needsReply)
+        store.acknowledgeCompletionIfNeeded(for: ws.id)
+        store.handlePaneEsc(["pane": handle])
+        hook("Stop")
+        XCTAssertEqual(store.paneAgentState[key]?.status, .needsReply)
+        try expect(.working, .thinking)
+        try expect(.error, .failed)
+        try expect(.idle, .failed)
+        store.agyHooksInstalled = false
+        store.handleProgramStatus(.permission, reportedKind: .agy, from: view)
+        XCTAssertEqual(store.paneAgentState[key]?.status, .failed)
+    }
+
+    @MainActor
+    func testHookOnlyQuestionAndAttentionSounds() throws {
+        let store = WorkspaceStore(activity: PaneActivityStore())
+        let ws = Workspace.fresh(name: "Test", accentHex: "5E5CE6", symbol: "T")
+        let key = WorkspaceStore.WorkspacePaneKey(workspace: ws.id, pane: try XCTUnwrap(ws.selectedTab?.focusedPane))
+        store.workspaces = [ws]
+        store.selectedWorkspaceID = ws.id
+        let handle = WorkspaceStore.paneHandle(key)
+        store.handleAgentEvent(["agent": "agy", "pane": handle, "hook": "NeedsReply"])
+        store.acknowledgeCompletionIfNeeded(for: ws.id)
+        XCTAssertEqual(store.paneAgentState[key]?.status, .needsReply)
+        store.handleAgentEvent(["agent": "agy", "pane": handle, "hook": "PostToolUse"])
+        XCTAssertEqual(store.paneAgentState[key]?.status, .thinking)
+
+        XCTAssertEqual(store.agentSound(from: .tool, to: .needsPermission, userIsWatching: false),
+                       store.soundOnPermissionRequest ? store.soundPermissionName : nil)
+        XCTAssertEqual(store.agentSound(from: .tool, to: .needsReply, userIsWatching: false),
+                       store.soundOnTurnComplete ? store.soundCompleteName : nil)
+        for status in [PaneAgentStatus.needsPermission, .needsReply] {
+            XCTAssertNil(store.agentSound(from: .thinking, to: status, userIsWatching: true))
+            XCTAssertNil(store.agentSound(from: status, to: status, userIsWatching: false))
+            XCTAssertNil(store.agentSound(from: status, to: .thinking, userIsWatching: false))
+        }
     }
 
     // MARK: - kind resolution + restore command

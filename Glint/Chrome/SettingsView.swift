@@ -1997,7 +1997,7 @@ private struct AgentsPane: View {
         }
 
         SettingsCard("Antigravity",
-                     footer: "Glint registers a named hook entry (\"glint\") in the hooks.json the Antigravity CLI (agy) shares between its TUI and backend, so sessions report thinking, tool calls, and turn completion. Every other hook in that file is preserved; uninstall removes only Glint's entry. Approval prompts stay in agy's own UI (it has no permission hook), so panes never show a needs-approval state.") {
+                     footer: "Glint adds its own entry to ~/.gemini/config/hooks.json to track tool calls and turn progress. Supported versions of agy also report when you need to approve an action or answer a question. Uninstalling removes only Glint’s entry.") {
             SettingsRow("Status", subtitle: agyInstallFailed
                         ? "Install failed — check Console for [glint] logs."
                         : (store.agyHooksInstalled

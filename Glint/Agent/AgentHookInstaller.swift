@@ -128,7 +128,7 @@ enum AgentHookInstaller {
         { CodexHookInstaller.isInstalled() },
         { DevinHookInstaller.isInstalled() },
         { GrokHookInstaller.isInstalled() },
-        { AgyHookInstaller.isInstalled() },
+        { AgyHookInstaller.isInstalled(includingDisabled: true) },
     ]
 
     /// Delete the shared reporter script iff no installed agent still
@@ -490,6 +490,12 @@ enum AgentHookInstaller {
       # the user can answer from their phone.
       if [ "$HOOK" = "Stop" ] && [ "$AGENT" = "claude" ]; then
         MESSAGE=$(/usr/bin/plutil -extract last_assistant_message raw -o - "$TMP" 2>/dev/null) || MESSAGE=""
+      fi
+      # agy exposes questions as tools. Command approval is a separate
+      # TUI state (OSC 7501), not a property of every run_command call.
+      if [ "$HOOK" = "PreToolUse" ] && [ "$AGENT" = "agy" ]; then
+        TOOL=$(/usr/bin/plutil -extract toolCall.name raw -o - "$TMP" 2>/dev/null) || TOOL=""
+        if [ "$TOOL" = "ask_question" ]; then HOOK="NeedsReply"; fi
       fi
       # Antigravity (agy) has no UserPromptSubmit event; the turn's first
       # PreInvocation plays that role — remap it so the turn timer starts
@@ -1930,10 +1936,9 @@ enum GrokHookInstaller {
 /// the hooks file's directory as cwd; payloads arrive camelCase on stdin
 /// (`conversationId`, `toolCall.name`, `invocationNum`, `terminationReason`).
 ///
-/// agy has no permission-prompt hook (approvals are TUI-native, same gap as
-/// Grok) and no `UserPromptSubmit`; the shared reporter remaps the turn's
-/// first `PreInvocation` to `UserPromptSubmit` and error `Stop`s to
-/// `StopFailure` so the status machine sees familiar events.
+/// agy reports permission prompts via OSC 7501. For hook-only sessions
+/// the reporter maps ask_question to NeedsReply, the first PreInvocation
+/// to UserPromptSubmit, and an error Stop to StopFailure.
 enum AgyHookInstaller {
     /// Events agy documents that Glint's status machine reacts to (via the
     /// reporter's remaps). Internal, not private, so tests can assert the
@@ -1957,10 +1962,11 @@ enum AgyHookInstaller {
             .appendingPathComponent(".gemini/config/hooks.json")
     }
 
-    static func isInstalled(hooksURL: URL = AgyHookInstaller.defaultHooksURL()) -> Bool {
+    static func isInstalled(hooksURL: URL = AgyHookInstaller.defaultHooksURL(), includingDisabled: Bool = false) -> Bool {
         guard let data = try? Data(contentsOf: hooksURL),
               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let ours = root[entryName] as? [String: Any] else {
+              let ours = root[entryName] as? [String: Any],
+              includingDisabled || ours["enabled"] as? Bool != false else {
             return false
         }
         for (_, bucket) in ours {

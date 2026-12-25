@@ -1202,7 +1202,7 @@ final class WorkspaceStore: ObservableObject {
     @Published var piHooksInstalled: Bool = false
 
     /// Whether Glint's Antigravity hooks are registered in `~/.gemini/config/hooks.json`.
-    var agyHooksInstalled: Bool = false
+    @Published var agyHooksInstalled: Bool = false
 
     /// Whether Glint's modified-Enter shell keybindings are present in the
     /// user's shell rc (~/.zshrc / ~/.bashrc). Opt-in, default off.
@@ -2340,6 +2340,7 @@ final class WorkspaceStore: ObservableObject {
         self.devinHooksInstalled = DevinHookInstaller.isInstalled()
         self.ompHooksInstalled = OmpHookInstaller.isInstalled()
         self.grokHooksInstalled = GrokHookInstaller.isInstalled()
+        self.agyHooksInstalled = AgyHookInstaller.isInstalled()
         self.shellKeybindsInstalled = ShellKeybindInstaller.isInstalled()
         // Defer to the next main-loop tick so this runs after
         // `applicationDidFinishLaunching`. Hitting `NSApp.dockTile` while
@@ -2834,7 +2835,8 @@ final class WorkspaceStore: ObservableObject {
         guard var state = paneAgentState[key] else { return }
         guard let runningKind = Self.agentKind(named: processName) else {
             if Self.isBenignShellProcessName(processName),
-               state.status == .idle || Self.isBusyStatus(state.status) {
+               state.status == .idle || Self.isBusyStatus(state.status)
+                || (state.kind == .agy && state.status == .needsReply) {
                 paneAgentState.removeValue(forKey: key)
                 clearDockBadge(for: key)
             }
@@ -2851,24 +2853,44 @@ final class WorkspaceStore: ObservableObject {
 
     // MARK: agent hook events
 
-    func handleCodexProgramStatus(_ status: CodexProgramStatus, from view: GhosttySurfaceView) {
-        guard codexHooksInstalled,
-              let key = surfaceViews.first(where: { $0.value === view })?.key,
-              paneExists(key), view.acceptCodexProgramStatus(status) else { return }
-        let hook: String
-        switch status {
-        case .idle, .clear:
-            if paneAgentState[key]?.status == .justCompleted || paneAgentState[key]?.status == .failed {
-                return
-            }
-            hook = "SessionStart"
-        case .working: hook = "UserPromptSubmit"
-        case .permission: hook = "PermissionRequest"
-        case .question, .auth: hook = "NeedsReply"
-        case .done: hook = "Stop"
-        case .error: hook = "StopFailure"
+    private func programStatusEnabled(for kind: PaneAgentKind) -> Bool {
+        switch kind {
+        case .codex: return codexHooksInstalled
+        case .agy: return agyHooksInstalled
+        default: return false
         }
-        applyAgentStatusEvent(hook, kind: .codex, key: key, info: [:])
+    }
+
+    private func liveProgramStatus(for key: WorkspacePaneKey, kind: PaneAgentKind) -> AgentProgramStatus? {
+        guard programStatusEnabled(for: kind), let live = surfaceViews[key]?.liveProgramStatus,
+              live.kind == kind else { return nil }
+        return live.status
+    }
+
+    func handleProgramStatus(_ status: AgentProgramStatus, reportedKind: PaneAgentKind?, from view: GhosttySurfaceView) {
+        // An unqualified clear belongs only to the last reporter on this PID.
+        guard let kind = reportedKind ?? view.liveProgramStatus?.kind, programStatusEnabled(for: kind),
+              let key = surfaceViews.first(where: { $0.value === view })?.key,
+              paneExists(key), view.acceptProgramStatus(status, kind: kind) else { return }
+
+        // agy briefly reports auth even on signed-in launches while it loads
+        // the account. Only ask for attention if the prompt is still there.
+        if kind == .agy, status == .auth {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self, weak view] in
+                guard let self, let view, self.surfaceViews[key] === view,
+                      self.liveProgramStatus(for: key, kind: kind) == .auth else { return }
+                self.applyProgramStatus(status, kind: kind, key: key)
+            }
+            return
+        }
+        applyProgramStatus(status, kind: kind, key: key)
+    }
+
+    private func applyProgramStatus(_ status: AgentProgramStatus, kind: PaneAgentKind, key: WorkspacePaneKey) {
+        if status == .idle || status == .clear,
+           let state = paneAgentState[key], state.kind == kind,
+           state.status == .justCompleted || state.status == .failed { return }
+        applyAgentStatusEvent(status.hook, kind: kind, key: key, info: [:])
     }
 
     func handleCodexTerminalTitle(_ title: String, from view: GhosttySurfaceView) {
@@ -3044,13 +3066,9 @@ final class WorkspaceStore: ObservableObject {
             workspaces[wsIdx].panes[key.pane]?.sessionIds[resolvedKind.rawValue] = sessionId
         }
 
-        if kind == .codex, codexHooksInstalled,
-           surfaceViews[key]?.liveCodexProgramStatus != nil {
-            // The TUI sees approvals, completion and interruption directly.
-            // Hooks can still distinguish tools/compaction during active work.
-            guard surfaceViews[key]?.liveCodexProgramStatus == .working,
-                  ["PreToolUse", "PostToolUse", "PreCompact"].contains(hook) else { return }
-        }
+        // Persist session IDs above even when a late hook would overwrite
+        // the TUI's approval, question, interruption or turn result.
+        if let live = liveProgramStatus(for: key, kind: kind), !live.acceptsHook(hook) { return }
         applyAgentStatusEvent(hook, kind: kind, key: key, info: info)
     }
 
@@ -3144,19 +3162,8 @@ final class WorkspaceStore: ObservableObject {
         // a different workspace, or on a different tab of this workspace. If
         // Glint has focus AND the pane is on screen, stay quiet.
         let userIsWatching = NSApp.isActive && isPaneVisible(key)
-        if !userIsWatching && oldStatus != state.status {
-            switch state.status {
-            case .needsPermission where soundOnPermissionRequest:
-                NSSound(named: soundPermissionName)?.play()
-            case .justCompleted where soundOnTurnComplete:
-                NSSound(named: soundCompleteName)?.play()
-            case .needsReply where soundOnTurnComplete:
-                NSSound(named: soundCompleteName)?.play()
-            case .failed where soundOnError:
-                NSSound(named: soundErrorName)?.play()
-            default:
-                break
-            }
+        if let sound = agentSound(from: oldStatus, to: state.status, userIsWatching: userIsWatching) {
+            NSSound(named: sound)?.play()
         }
         // 通知比 chime 门更严:仅在整个 Glint 处于后台时弹(前台切到别的 workspace
         // 不弹——横幅不该盖在用户正用的 app 上)。chime 走上面的 `!userIsWatching` 宽门。
@@ -3175,6 +3182,16 @@ final class WorkspaceStore: ObservableObject {
         LidAwakeController.shared.agentActivityChanged()
     }
 
+    func agentSound(from old: PaneAgentStatus, to new: PaneAgentStatus, userIsWatching: Bool) -> String? {
+        guard !userIsWatching, old != new else { return nil }
+        switch new {
+        case .needsPermission: return soundOnPermissionRequest ? soundPermissionName : nil
+        case .justCompleted, .needsReply: return soundOnTurnComplete ? soundCompleteName : nil
+        case .failed: return soundOnError ? soundErrorName : nil
+        default: return nil
+        }
+    }
+
     /// User pressed plain Esc in a pane whose agent is mid-turn. Neither
     /// claude nor codex emit any hook on user interrupt (`Stop` explicitly
     /// does not fire for interrupts), so this keypress is the only signal
@@ -3185,19 +3202,13 @@ final class WorkspaceStore: ObservableObject {
         guard let info,
               let paneStr = info["pane"] as? String,
               let key = Self.parsePaneKey(paneStr),
-              !codexHooksInstalled || surfaceViews[key]?.liveCodexProgramStatus == nil,
-              var state = paneAgentState[key] else { return }
-        switch state.status {
-        case .thinking, .tool, .compacting, .needsPermission:
-            state.status = .idle
-            state.updatedAt = Date()
-            paneAgentState[key] = state
-            clearDockBadge(for: key)
-        case .idle, .justCompleted, .failed, .needsReply:
-            // justCompleted/failed/needsReply are unread badges — only viewing
-            // the workspace clears them, not a stray Esc.
-            break
-        }
+              var state = paneAgentState[key],
+              liveProgramStatus(for: key, kind: state.kind) == nil else { return }
+        guard Self.isBusyStatus(state.status) || (state.kind == .agy && state.status == .needsReply) else { return }
+        state.status = .idle
+        state.updatedAt = Date()
+        paneAgentState[key] = state
+        clearDockBadge(for: key)
     }
 
     /// User submitted a permission choice in an agent pane. Codex currently
@@ -3218,7 +3229,7 @@ final class WorkspaceStore: ObservableObject {
             }
         }
         guard var state = paneAgentState[key],
-              !codexHooksInstalled || surfaceViews[key]?.liveCodexProgramStatus == nil,
+              liveProgramStatus(for: key, kind: state.kind) == nil,
               state.status == .needsPermission else { return }
         let now = Date()
         state.status = .tool
@@ -3245,9 +3256,13 @@ final class WorkspaceStore: ObservableObject {
         for (key, state) in paneAgentState
         where key.workspace == workspaceID && visible.contains(key.pane)
             && (state.status == .justCompleted || state.status == .failed || state.status == .needsReply) {
-            if state.status == .needsReply,
-               let codex = surfaceViews[key]?.liveCodexProgramStatus,
-               codex == .question || codex == .auth { continue }
+            if state.status == .needsReply {
+                // agy's ask_question hook also represents a live prompt on
+                // older CLIs. Its PostToolUse releases it after the answer.
+                if state.kind == .agy { continue }
+                if let live = liveProgramStatus(for: key, kind: state.kind),
+                   live == .question || live == .auth { continue }
+            }
             paneAgentState[key]?.status = .idle
             paneAgentState[key]?.updatedAt = Date()
         }
