@@ -457,29 +457,27 @@ struct BacklogNewView: View {
     }
 }
 
-/// Fork: `通过并 [MN 开工] [CX 开工] [CC 开工] [双终端开工]` at the foot of the review
-/// and new-to-do cards. Same four buttons, order and highlighted one as a
-/// 待办 card; ⌘↩ goes with the highlighted one.
 struct StartKindButtons: View {
+    @AppStorage(StartButtonLayout.key) private var layout = StartButtonLayout()
     var lead: LocalizedStringKey?
     let primary: StartKind
     var shortcut = false
     let start: (StartKind, StartModels) -> Void
 
     var body: some View {
-        HStack(spacing: 6) {
-            if let lead { Text(lead).foregroundStyle(TUIStyle.dim) }
-            button(.agy)
-            button(.codex)
-            button(.claude)
-            button(.pair)
+        let visible = layout.visible
+        let highlighted = layout.primary(primary)
+        if !visible.isEmpty {
+            FlowLayout(spacing: 6) {
+                if let lead { Text(lead).foregroundStyle(TUIStyle.dim) }
+                ForEach(visible, id: \.self) { kind in
+                    TUIStartButton(kind: kind, primary: kind == highlighted, shortcut: shortcut && kind == highlighted) {
+                        start(kind, $0)
+                    }
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
         }
-        .fixedSize()
-    }
-
-    /// Hover for the model menu; a click (or ⌘↩) uses the default model.
-    private func button(_ kind: StartKind) -> some View {
-        TUIStartButton(kind: kind, primary: kind == primary, shortcut: shortcut && kind == primary) { start(kind, $0) }
     }
 }
 

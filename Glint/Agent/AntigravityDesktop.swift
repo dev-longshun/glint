@@ -109,6 +109,32 @@ enum AntigravityDesktop {
 
     @MainActor
     static func open(folder: String, prompt: String? = nil) {
+        open(folder: folder, prompt: prompt, submit: nil)
+    }
+
+    @MainActor
+    static func start(folder: String, prompt: String, model: String, onSent: @escaping () -> Void) {
+        guard !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            showError(String(localized: "Add a prompt before using AY Start."))
+            return
+        }
+        guard AXIsProcessTrusted() else {
+            let alert = NSAlert()
+            alert.messageText = String(localized: "AY Start needs Accessibility access")
+            alert.informativeText = String(localized: "Allow Glint in System Settings → Privacy & Security → Accessibility, then try again. Glint uses this to select the model and send the prompt in Antigravity.")
+            alert.addButton(withTitle: String(localized: "Open System Settings"))
+            alert.addButton(withTitle: String(localized: "Cancel"))
+            if alert.runModal() == .alertFirstButtonReturn,
+               let settings = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+                NSWorkspace.shared.open(settings)
+            }
+            return
+        }
+        open(folder: folder, prompt: prompt, submit: (model, onSent))
+    }
+
+    @MainActor
+    private static func open(folder: String, prompt: String?, submit: (model: String, onSent: () -> Void)?) {
         guard let path = WebRemoteProjectPath.resolveExistingDirectory(folder) else {
             showError(String(localized: "Project folder not found: \(folder)"))
             return
@@ -117,7 +143,10 @@ enum AntigravityDesktop {
             showError(String(localized: "Install the Antigravity desktop app. Antigravity IDE and the CLI are separate."))
             return
         }
-        guard !opening else { return }
+        guard !opening else {
+            showError(String(localized: "Glint is already opening an Antigravity conversation. Wait for it to finish."))
+            return
+        }
         opening = true
         let gemini = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".gemini")
         let directory = gemini.appendingPathComponent("config/projects")
@@ -137,8 +166,20 @@ enum AntigravityDesktop {
                 if project.changed, !NSRunningApplication.runningApplications(withBundleIdentifier: "com.google.antigravity").isEmpty {
                     try await Task.sleep(for: .seconds(1))
                 }
-                guard let url = conversationURL(projectID: project.id, prompt: prompt) else { return }
-                try await NSWorkspace.shared.open([url], withApplicationAt: app, configuration: .init())
+                guard let url = conversationURL(projectID: project.id, prompt: prompt) else { throw URLError(.badURL) }
+                if let submit, let prompt {
+                    guard let home = conversationURL(projectID: project.id, prompt: nil) else { throw URLError(.badURL) }
+                    let running = try await NSWorkspace.shared.open([home], withApplicationAt: app, configuration: .init())
+                    guard running.bundleIdentifier == "com.google.antigravity" else { throw AntigravityComposer.Failure.composer }
+                    let name = selected?.name ?? local.resolvingSymlinksInPath().lastPathComponent
+                    let composer = AntigravityComposer(app: running, project: name, model: submit.model)
+                    try await composer.prepare()
+                    try await NSWorkspace.shared.open([url], withApplicationAt: app, configuration: .init())
+                    try await composer.send(prompt)
+                    submit.onSent()
+                } else {
+                    try await NSWorkspace.shared.open([url], withApplicationAt: app, configuration: .init())
+                }
             } catch {
                 showError(error.localizedDescription)
             }
@@ -166,4 +207,170 @@ enum AntigravityDesktop {
         alert.informativeText = message
         alert.runModal()
     }
+}
+
+struct AntigravityComposer {
+    let app: NSRunningApplication
+    let project: String
+    let model: String
+
+    enum Failure: LocalizedError {
+        case composer, draft, model(String), prompt, unconfirmed
+
+        var errorDescription: String? {
+            switch self {
+            case .composer: String(localized: "Could not verify a new Antigravity conversation in the selected project. Nothing was sent.")
+            case .draft: String(localized: "Antigravity already has a draft. Save or clear it, then try AY Start again.")
+            case .model(let name): String(localized: "Could not select \(name) in Antigravity. Check the model name in Settings → Agents. Nothing was sent.")
+            case .prompt: String(localized: "The Antigravity project, model or prompt did not match. Nothing was sent.")
+            case .unconfirmed: String(localized: "Could not confirm delivery. Check Antigravity before starting this to-do again.")
+            }
+        }
+    }
+
+    static func matchesProject(_ label: String, name: String) -> Bool {
+        !name.isEmpty && (label == "选择项目，当前：" + name || label == "Select project, current: " + name)
+    }
+
+    static func matchesModel(_ label: String, name: String) -> Bool {
+        guard !name.isEmpty else { return false }
+        if label == name { return true }
+        guard label.hasPrefix(name + " ") else { return false }
+        let suffix = label.dropFirst(name.count + 1)
+        if name == "Orchestrator" { return suffix.hasPrefix("Gemini ") }
+        guard let effort = suffix.split(separator: " ").first else { return false }
+        return ["低", "中", "高", "极高", "超高", "low", "medium", "high", "extra", "xhigh", "max"].contains(effort.lowercased())
+    }
+
+    static func normalized(_ text: String) -> String {
+        text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\u{200B}", with: "")
+    }
+
+    private static func selectedModel(_ label: String) -> String? {
+        for prefix in ["选择模型，当前：", "Select model, current: "] where label.hasPrefix(prefix) {
+            return String(label.dropFirst(prefix.count))
+        }
+        return nil
+    }
+
+    private struct Input {
+        let editor: AXUIElement
+        let picker: AXUIElement
+        let send: AXUIElement?
+        var model: String? { AntigravityComposer.selectedModel(picker.ayLabel) }
+        var text: String? { editor.ayString(kAXValueAttribute).map(AntigravityComposer.normalized) }
+    }
+
+    private func input(_ root: AXUIElement) -> Input? {
+        guard app.isActive, let focused = root.ayElement(kAXFocusedUIElementAttribute),
+              focused.ayString(kAXRoleAttribute) == kAXTextAreaRole,
+              let box = focused.ayAncestor({ $0.ayString("AXDOMIdentifier") == "antigravity.agentSidePanelInputBox" }) else { return nil }
+        let buttons = box.ayControls().map { (element: $0, label: $0.ayLabel) }
+        if let location = buttons.first(where: { $0.label.hasPrefix("智能体运行位置，当前：") || $0.label.hasPrefix("Where the agent runs, current: ") }),
+           !["智能体运行位置，当前：此计算机", "Where the agent runs, current: This Computer", "Where the agent runs, current: This computer"].contains(location.label) {
+            return nil
+        }
+        guard buttons.contains(where: { Self.matchesProject($0.label, name: project) }),
+              let picker = buttons.first(where: { Self.selectedModel($0.label) != nil })?.element else { return nil }
+        let send = buttons.first { ["发送消息", "Send message", "Send Message"].contains($0.label) }?.element
+        return Input(editor: focused, picker: picker, send: send)
+    }
+
+    private func wait<Value>(_ failure: Failure, seconds: Int = 5, for check: () -> Value?) async throws -> Value {
+        let deadline = ContinuousClock.now + .seconds(seconds)
+        repeat {
+            if let value = check() { return value }
+            try await Task.sleep(for: .milliseconds(120))
+        } while !app.isTerminated && ContinuousClock.now < deadline
+        throw failure
+    }
+
+    func prepare() async throws {
+        let root = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(root, 1)
+        AXUIElementSetAttributeValue(root, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+        let current = try await wait(.composer, seconds: 15) { input(root) }
+        guard current.text == "" else { throw Failure.draft }
+        guard !model.isEmpty, !Self.matchesModel(current.model ?? "", name: model) else { return }
+        let menuTitle = current.picker.ayLabel
+        guard app.isActive, current.picker.ayPress() else { throw Failure.model(model) }
+        let option = try await wait(.model(model)) { () -> AXUIElement? in
+            guard app.isActive, let focused = root.ayElement(kAXFocusedUIElementAttribute),
+                  let menu = focused.ayAncestor({ $0.ayString(kAXTitleAttribute) == menuTitle }) else { return nil }
+            let matches = menu.ayControls().filter {
+                $0.ayString(kAXRoleAttribute) == kAXMenuItemRole && Self.matchesModel($0.ayLabel, name: model)
+            }
+            return matches.count == 1 ? matches.first : nil
+        }
+        guard app.isActive, current.text == "", option.ayPress() else { throw Failure.model(model) }
+        _ = try await wait(.model(model)) {
+            app.isActive && Self.matchesModel(current.model ?? "", name: model) && current.text == "" ? true : nil
+        }
+    }
+
+    func send(_ prompt: String) async throws {
+        let root = AXUIElementCreateApplication(app.processIdentifier)
+        let expected = Self.normalized(prompt)
+        let target = try await wait(.prompt) { () -> Input? in
+            guard let current = input(root), current.text == expected, !expected.isEmpty,
+                  model.isEmpty || Self.matchesModel(current.model ?? "", name: model),
+                  current.send?.ayAttribute(kAXEnabledAttribute) as? Bool == true else { return nil }
+            return current
+        }
+        guard app.isActive, target.text == expected,
+              model.isEmpty || Self.matchesModel(target.model ?? "", name: model),
+              target.editor.ayAttribute(kAXFocusedAttribute) as? Bool == true,
+              target.send?.ayPress() == true else { throw Failure.unconfirmed }
+        _ = try await wait(.unconfirmed) {
+            if target.text == "" { return true }
+            guard let next = root.ayElement(kAXFocusedUIElementAttribute),
+                  next.ayString(kAXRoleAttribute) == kAXTextAreaRole,
+                  next.ayString(kAXValueAttribute) == "",
+                  next.ayAncestor({ $0.ayString("AXDOMIdentifier") == "antigravity.agentSidePanelInputBox" }) != nil else { return nil }
+            return true
+        }
+    }
+}
+
+private extension AXUIElement {
+    func ayAttribute(_ key: String) -> CFTypeRef? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(self, key as CFString, &value) == .success else { return nil }
+        return value
+    }
+
+    func ayString(_ key: String) -> String? { ayAttribute(key) as? String }
+
+    func ayElement(_ key: String) -> AXUIElement? {
+        guard let value = ayAttribute(key), CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+        return (value as! AXUIElement)
+    }
+
+    var ayLabel: String {
+        let label = ayString(kAXDescriptionAttribute) ?? ""
+        return label.isEmpty ? ayString(kAXTitleAttribute) ?? "" : label
+    }
+
+    func ayAncestor(_ matches: (AXUIElement) -> Bool) -> AXUIElement? {
+        var node = self
+        for _ in 0..<16 {
+            guard let parent = node.ayElement(kAXParentAttribute) else { return nil }
+            if matches(parent) { return parent }
+            node = parent
+        }
+        return nil
+    }
+
+    func ayControls() -> [AXUIElement] {
+        let children = ayAttribute(kAXChildrenAttribute) as? [AXUIElement] ?? []
+        return children.flatMap { child -> [AXUIElement] in
+            switch child.ayString(kAXRoleAttribute) {
+            case kAXButtonRole, kAXPopUpButtonRole, kAXMenuItemRole: return [child]
+            case kAXGroupRole, kAXMenuRole: return child.ayControls()
+            default: return []
+            }
+        }
+    }
+
+    func ayPress() -> Bool { AXUIElementPerformAction(self, kAXPressAction as CFString) == .success }
 }

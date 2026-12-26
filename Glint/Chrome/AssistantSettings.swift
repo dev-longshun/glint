@@ -15,8 +15,55 @@ struct AssistantCard: View {
     @AppStorage(BacklogStart.claudeDefaultModelKey) private var claudeDefault = BacklogStart.seedDefaultModel(.claude)
     @AppStorage(BacklogStart.codexDefaultModelKey) private var codexDefault = BacklogStart.seedDefaultModel(.codex)
     @AppStorage(BacklogStart.agyDefaultModelKey) private var agyDefault = BacklogStart.seedDefaultModel(.agy)
+    @AppStorage(StartButtonLayout.key) private var startLayout = StartButtonLayout()
+    @AppStorage(BacklogStart.desktopModelListKey) private var desktopModels = BacklogStart.desktopModelList
+    @AppStorage(BacklogStart.desktopDefaultModelKey) private var desktopDefault = ""
 
     var body: some View {
+        SettingsCard("Start buttons") {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Check buttons to show them. Use the arrows to set their order in to-dos and the project map.")
+                    .font(.system(size: 12)).foregroundStyle(Theme.text3)
+                HStack(spacing: 8) {
+                    ForEach(startLayout.order, id: \.self) { kind in
+                        VStack(spacing: 8) {
+                            Toggle(TUIStartButton.title(kind), isOn: Binding(
+                                get: { !startLayout.hidden.contains(kind) },
+                                set: { visible in
+                                    if visible { startLayout.hidden.remove(kind) }
+                                    else { startLayout.hidden.insert(kind) }
+                                }))
+                                .toggleStyle(.checkbox)
+                            HStack(spacing: 6) {
+                                Button { startLayout.move(kind, by: -1) } label: {
+                                    Label("Move left", systemImage: "chevron.left")
+                                }
+                                .disabled(kind == startLayout.order.first)
+                                .help("Move left")
+                                Button { startLayout.move(kind, by: 1) } label: {
+                                    Label("Move right", systemImage: "chevron.right")
+                                }
+                                .disabled(kind == startLayout.order.last)
+                                .help("Move right")
+                            }
+                            .labelStyle(.iconOnly)
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                }
+                .controlSize(.small)
+            }
+            .padding(14)
+            SettingsDivider()
+            SettingsRow("Models for AY Start",
+                        subtitle: "Use model names from Antigravity Desktop. Hover over AY Start to pick one, or click to send with the default. Not set keeps the current desktop model. Requires Accessibility access for Glint.") {
+                defaultPicker(list: desktopModels, selection: $desktopDefault)
+            }
+            StartModelListEditor(text: $desktopModels, placeholder: "Gemini Neon")
+                .onChange(of: desktopModels) { _, list in
+                    if !BacklogStart.decodeModels(list).contains(where: { $0.model == desktopDefault }) { desktopDefault = "" }
+                }
+        }
         SettingsCard("Assistant",
                      footer: "A plain terminal kept in the sidebar. Run any agent in it; the rules it follows live in AGENTS.md in its folder, and Glint never overwrites them.") {
             SettingsRow("Open the Assistant on launch",

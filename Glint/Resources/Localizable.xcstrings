@@ -1433,6 +1433,226 @@
         }
       }
     },
+    "AY Start": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AY 开工"
+          }
+        }
+      }
+    },
+    "Start buttons": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "开工按钮"
+          }
+        }
+      }
+    },
+    "Check buttons to show them. Use the arrows to set their order in to-dos and the project map.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "勾选要显示的开工按钮，用左右箭头调整它们在待办和项目地图里的顺序。"
+          }
+        }
+      }
+    },
+    "Move left": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "左移"
+          }
+        }
+      }
+    },
+    "Move right": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "右移"
+          }
+        }
+      }
+    },
+    "Models for AY Start": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AY 开工模型"
+          }
+        }
+      }
+    },
+    "Use model names from Antigravity Desktop. Hover over AY Start to pick one, or click to send with the default. Not set keeps the current desktop model. Requires Accessibility access for Glint.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "填写 Antigravity 桌面端的模型名称。悬停在「AY 开工」上选模型，直接点击则用默认模型发送。未设置时沿用桌面端当前模型。需给 Glint 授予辅助功能权限。"
+          }
+        }
+      }
+    },
+    "Antigravity Desktop · pick a model to send": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Antigravity 桌面端 · 选择模型后直接发送"
+          }
+        }
+      }
+    },
+    "Use current desktop model": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "沿用桌面端当前模型"
+          }
+        }
+      }
+    },
+    "Sent to Antigravity, but the to-do could not be updated. Check it before starting again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已发送到 Antigravity，但待办状态更新失败。请检查对话，避免重复开工。"
+          }
+        }
+      }
+    },
+    "Add a prompt before using AY Start.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请先填写提示词，再使用 AY 开工。"
+          }
+        }
+      }
+    },
+    "AY Start needs Accessibility access": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AY 开工需要辅助功能权限"
+          }
+        }
+      }
+    },
+    "Allow Glint in System Settings → Privacy & Security → Accessibility, then try again. Glint uses this to select the model and send the prompt in Antigravity.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请在「系统设置 → 隐私与安全性 → 辅助功能」中允许 Glint，然后重试。Glint 会用这项权限在 Antigravity 中选择模型并发送提示词。"
+          }
+        }
+      }
+    },
+    "Open System Settings": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开系统设置"
+          }
+        }
+      }
+    },
+    "Glint is already opening an Antigravity conversation. Wait for it to finish.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Glint 正在打开另一个 Antigravity 对话，请稍后再试。"
+          }
+        }
+      }
+    },
+    "Could not verify a new Antigravity conversation in the selected project. Nothing was sent.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法确认 Antigravity 已在目标项目新建对话，未发送提示词。"
+          }
+        }
+      }
+    },
+    "Antigravity already has a draft. Save or clear it, then try AY Start again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Antigravity 已有草稿。请先保存或清空草稿，再点「AY 开工」。"
+          }
+        }
+      }
+    },
+    "Could not select %@ in Antigravity. Check the model name in Settings → Agents. Nothing was sent.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法在 Antigravity 里选择 %@，未发送提示词。请在「设置 → 代理」里核对模型名称。"
+          }
+        }
+      }
+    },
+    "The Antigravity project, model or prompt did not match. Nothing was sent.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Antigravity 的项目、模型或提示词不匹配，未发送。"
+          }
+        }
+      }
+    },
+    "Could not confirm delivery. Check Antigravity before starting this to-do again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法确认是否已发送。请先查看 Antigravity 对话，避免重复开工。"
+          }
+        }
+      }
+    },
     "New Conversation in Antigravity Desktop": {
       "extractionState": "manual",
       "localizations": {

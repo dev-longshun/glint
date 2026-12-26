@@ -265,6 +265,7 @@ struct BacklogPanel: View {
 /// moves under the pointer; clicking expands it with the prompt and every
 /// action. In progress gets a green edge.
 struct BacklogRow: View {
+    @AppStorage(StartButtonLayout.key) private var startLayout = StartButtonLayout()
     @EnvironmentObject var store: WorkspaceStore
     @Environment(\.tuiStyle) private var tui
     @ObservedObject private var backlog = BacklogStore.shared
@@ -295,14 +296,25 @@ struct BacklogRow: View {
                         .lineLimit(expanded ? nil : 2)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                metaLine
+                if !expanded && (hovering || startMenuOpen) && canStart && !startLayout.visible.isEmpty {
+                    VStack(alignment: .trailing, spacing: 4) {
+                        actions
+                        startButtons
+                    }
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                } else {
+                    metaLine
+                }
                 if item.status.holdsWorkspace { workspaceLine }
                 if expanded {
                     if item.status != .review { promptPreview }
-                    HStack(spacing: 6) {
-                        Spacer(minLength: 0)
-                        if item.status != .review { TUICopyButton { item.prompt } }
-                        actions
+                    VStack(alignment: .trailing, spacing: 6) {
+                        HStack(spacing: 6) {
+                            Spacer(minLength: 0)
+                            if item.status != .review { TUICopyButton { item.prompt } }
+                            actions
+                        }
+                        if canStart { startButtons }
                     }
                 }
             }
@@ -435,15 +447,16 @@ struct BacklogRow: View {
             TUIButton("Unpark", primary: true) { BacklogActions.requestUnpark(item, store: store) }
         } else if item.status.holdsWorkspace || item.reported != nil {
             BacklogProgressButtons(item: item) { action in action(backlog, item) }
-            if workspace == nil, item.status == .doing, item.reported == nil {
-                StartKindButtons(primary: StartKind.primary(for: item)) { kind, models in
-                    BacklogActions.requestStart(item, store: store, kind: kind, models: models)
-                }
-            }
-        } else if item.status == .todo {
-            StartKindButtons(primary: StartKind.primary(for: item)) { kind, models in
-                BacklogActions.requestStart(item, store: store, kind: kind, models: models)
-            }
+        }
+    }
+
+    private var canStart: Bool {
+        item.reported == nil && (item.status == .todo || (item.status == .doing && workspace == nil))
+    }
+
+    private var startButtons: some View {
+        StartKindButtons(primary: StartKind.primary(for: item)) { kind, models in
+            BacklogActions.requestStart(item, store: store, kind: kind, models: models)
         }
     }
 
@@ -462,14 +475,13 @@ struct BacklogRow: View {
         Button("Open File") { RecapStore.openFile(item.url) }
         Divider()
         BacklogStatusMenu(item: item) { action in action(backlog, item) }
-        if item.reported == nil, item.status == .todo || (item.status == .doing && workspace == nil) {
-            if let folder = item.project {
+        if canStart {
+            ForEach(startLayout.visible, id: \.self) { kind in
+                Button(TUIStartButton.title(kind)) { BacklogActions.requestStart(item, store: store, kind: kind) }
+            }
+            if !startLayout.hidden.contains(.desktop), let folder = item.project {
                 Button("Draft in Antigravity Desktop") { AntigravityDesktop.open(folder: folder, prompt: item.prompt) }
             }
-            Button("MN Start") { BacklogActions.requestStart(item, store: store, kind: .agy) }
-            Button("CX Start") { BacklogActions.requestStart(item, store: store, kind: .codex) }
-            Button("CC Start") { BacklogActions.requestStart(item, store: store, kind: .claude) }
-            Button("Pair Start") { BacklogActions.requestStart(item, store: store, kind: .pair) }
         }
         Divider()
         if item.status != .verifying {
@@ -911,6 +923,20 @@ enum BacklogActions {
         if fresh.status != .doing, !confirmCapacity() { return nil }
         let result: Result<UUID, BacklogStore.StartError>
         switch kind {
+        case .desktop:
+            guard fresh.reported == nil, fresh.status == .todo || fresh.status == .doing else { return nil }
+            guard let folder = fresh.project else {
+                showNotice(BacklogStore.StartError.noProject.message)
+                return nil
+            }
+            let model = models.desktop ?? UserDefaults.standard.string(forKey: BacklogStart.desktopDefaultModelKey) ?? ""
+            AntigravityDesktop.start(folder: folder, prompt: fresh.prompt, model: model) {
+                if !backlog.markDesktopStarted(fresh) {
+                    showNotice(String(localized: "Sent to Antigravity, but the to-do could not be updated. Check it before starting again."))
+                }
+                ProjectMapStore.shared.reloadIfChanged()
+            }
+            return nil
         case .claude: result = backlog.start(fresh, in: store, agent: .claude, models: models)
         case .codex: result = backlog.start(fresh, in: store, agent: .codex, models: models)
         case .agy: result = backlog.start(fresh, in: store, agent: .agy, models: models)
@@ -973,6 +999,7 @@ struct TUIStartButton: View {
 
     static func title(_ kind: StartKind) -> String {
         switch kind {
+        case .desktop: String(localized: "AY Start")
         case .agy: String(localized: "MN Start")
         case .codex: String(localized: "CX Start")
         case .claude: String(localized: "CC Start")
@@ -1203,6 +1230,8 @@ private struct StartModelMenu: View {
     @State private var codexCatalog: TaskProviderCatalog?
     @AppStorage(StartProviderPreferences.claudeKey) private var claudeSaved = StartProviderPreferences().encoded
     @AppStorage(StartProviderPreferences.codexKey) private var codexSaved = StartProviderPreferences().encoded
+    @AppStorage(BacklogStart.desktopModelListKey) private var desktopModels = BacklogStart.desktopModelList
+    @AppStorage(BacklogStart.desktopDefaultModelKey) private var desktopDefault = ""
 
     private func providerID(_ agent: StartAgent) -> String? {
         guard agent != .agy else { return nil }
@@ -1221,6 +1250,7 @@ private struct StartModelMenu: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             switch kind {
+            case .desktop: desktopMenu
             case .claude: single(.claude)
             case .codex: single(.codex)
             case .agy: single(.agy)
@@ -1231,9 +1261,9 @@ private struct StartModelMenu: View {
         .padding(.vertical, 10)
         .foregroundStyle(TUIStyle.fg)
         .background(Theme.bgPane)
-        .disabled(kind != .agy && (claudeCatalog == nil || codexCatalog == nil))
+        .disabled(kind != .agy && kind != .desktop && (claudeCatalog == nil || codexCatalog == nil))
         .task {
-            guard kind != .agy else { return }
+            guard kind != .agy, kind != .desktop else { return }
             let catalogs = await Task.detached {
                 (TaskProviderCatalog.load(app: .claude), TaskProviderCatalog.load(app: .codex))
             }.value
@@ -1241,6 +1271,21 @@ private struct StartModelMenu: View {
             codexCatalog = catalogs.1
             claudeProvider = catalogs.0.initialSelection(.decode(claudeSaved))
             codexProvider = catalogs.1.initialSelection(.decode(codexSaved))
+        }
+    }
+
+    private var desktopMenu: some View {
+        let options = BacklogStart.decodeModels(desktopModels)
+        let width = Self.idWidth(options)
+        return VStack(alignment: .leading, spacing: 4) {
+            Text("Antigravity Desktop · pick a model to send").foregroundStyle(TUIStyle.dim)
+            Button("Use current desktop model") { start(StartModels(desktop: "")) }
+                .buttonStyle(.plain).foregroundStyle(TUIStyle.link)
+            ForEach(options, id: \.model) { option in
+                StartModelRow(option: option, idWidth: width, isDefault: option.model == desktopDefault, marker: nil) {
+                    start(StartModels(desktop: option.model))
+                }
+            }
         }
     }
 

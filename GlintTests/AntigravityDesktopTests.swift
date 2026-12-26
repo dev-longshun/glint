@@ -2,6 +2,57 @@ import XCTest
 @testable import Glint
 
 final class AntigravityDesktopTests: XCTestCase {
+    func testStartButtonsKeepOrderAndVisibilityAcrossEdits() {
+        var layout = StartButtonLayout()
+        XCTAssertEqual(layout.visible, [.desktop, .agy, .codex, .claude, .pair])
+        layout.move(.desktop, by: -1)
+        layout.move(.pair, by: 1)
+        layout.move(.desktop, by: 1)
+        layout.move(.pair, by: -1)
+        layout.hidden = [.claude, .agy]
+        let saved = StartButtonLayout(rawValue: layout.rawValue)
+        XCTAssertEqual(saved.visible, [.desktop, .codex, .pair])
+        XCTAssertEqual(saved.order, [.agy, .desktop, .codex, .pair, .claude])
+        XCTAssertEqual(saved.primary(.claude), .desktop)
+        XCTAssertEqual(saved.primary(.pair), .pair)
+        layout.hidden = Set(StartKind.allCases)
+        XCTAssertNil(StartButtonLayout(rawValue: layout.rawValue).primary(.claude))
+        XCTAssertEqual(StartButtonLayout(rawValue: "pair,pair,unknown,-agy").visible, [.pair, .desktop, .codex, .claude])
+    }
+
+    func testDesktopModelAndProjectMustMatchBeforeSending() {
+        XCTAssertTrue(AntigravityComposer.matchesProject("选择项目，当前：glint", name: "glint"))
+        XCTAssertTrue(AntigravityComposer.matchesProject("Select project, current: glint", name: "glint"))
+        XCTAssertFalse(AntigravityComposer.matchesProject("选择项目，当前：glint-dev", name: "glint"))
+        XCTAssertTrue(AntigravityComposer.matchesModel("Gemini Neon 中 新", name: "Gemini Neon"))
+        XCTAssertTrue(AntigravityComposer.matchesModel("Claude Opus 5.5 High", name: "Claude Opus 5.5"))
+        XCTAssertFalse(AntigravityComposer.matchesModel("Gemini Neon 中", name: "Gemini"))
+        XCTAssertFalse(AntigravityComposer.matchesModel("Gemini Neon Pro 高", name: "Gemini Neon"))
+        XCTAssertFalse(AntigravityComposer.matchesModel("Gemini Neon 高", name: "Gemini Carbon"))
+        XCTAssertEqual(AntigravityComposer.normalized("a\r\nb\u{200b}"), "a\nb")
+        XCTAssertNotEqual(AntigravityComposer.normalized("draft\nrun"), "run")
+        XCTAssertTrue(BacklogStart.decodeModels(BacklogStart.desktopModelList).contains { $0.model == "Gemini Neon" })
+    }
+
+    @MainActor
+    func testDesktopStartMarksInProgressWithoutTerminalAndRejectsStaleItem() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let backlog = BacklogStore(directory: folder)
+        let item = try backlog.add(title: "Desktop", project: folder.path, text: "Review this").get()
+        var stale = item
+        stale.prompt = "Different prompt"
+        XCTAssertFalse(backlog.markDesktopStarted(stale))
+        XCTAssertEqual(backlog.item(id: item.id)?.status, .todo)
+        XCTAssertTrue(backlog.markDesktopStarted(item))
+        let updated = try XCTUnwrap(backlog.item(id: item.id))
+        XCTAssertEqual(updated.status, .doing)
+        XCTAssertNotNil(updated.started)
+        XCTAssertNil(updated.workspace)
+        XCTAssertEqual(updated.prompt, item.prompt)
+        XCTAssertFalse(backlog.markDesktopStarted(item))
+    }
+
     func testAutoRegistrationAndProjectScopedReviewRules() throws {
         let manager = FileManager.default
         let root = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)

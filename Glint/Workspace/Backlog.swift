@@ -1327,7 +1327,15 @@ final class BacklogStore: ObservableObject {
         }
     }
 
-    private func markStarted(_ item: BacklogItem, workspace: UUID, today: Date, pair: Bool) -> Bool {
+    func markDesktopStarted(_ item: BacklogItem, today: Date = Date()) -> Bool {
+        let fresh = Self.read(item.url)
+        guard fresh.problem == nil, fresh.reported == nil, fresh.status == .todo || fresh.status == .doing,
+              fresh.status == item.status, fresh.workspace == item.workspace,
+              fresh.project == item.project, fresh.prompt == item.prompt else { return false }
+        return markStarted(fresh, workspace: nil, today: today, pair: false)
+    }
+
+    private func markStarted(_ item: BacklogItem, workspace: UUID?, today: Date, pair: Bool) -> Bool {
         rewrite(item) { text in
             var text = try BacklogDocument.removeFields(text, BacklogResume.fieldNames)
             text = try BacklogDocument.setField(text, "status", BacklogStatus.doing.rawValue)
@@ -1339,7 +1347,7 @@ final class BacklogStore: ObservableObject {
             if pair, !item.isPair {
                 text = try BacklogDocument.setField(text, "mode", BacklogDocument.pairMode)
             }
-            return try BacklogDocument.setField(text, "workspace", workspace.uuidString)
+            return try BacklogDocument.setField(text, "workspace", workspace?.uuidString ?? "")
         }
     }
 
@@ -1427,13 +1435,46 @@ enum StartAgent: Equatable {
     case claude, codex, agy
 }
 
-/// Fork: the four start buttons, left to right: MN 开工, CX 开工, CC 开工, 双终端开工.
-enum StartKind: Hashable {
-    case agy, codex, claude, pair
+enum StartKind: String, CaseIterable {
+    case desktop, agy, codex, claude, pair
 
     /// The main (rightmost-lit) one for a to-do: the pair start on a
     /// deterministic one, else CC 开工.
     static func primary(for item: BacklogItem) -> StartKind { item.isPair ? .pair : .claude }
+}
+
+struct StartButtonLayout: RawRepresentable, Equatable {
+    static let key = "glint.backlog.startButtons"
+    private(set) var order = StartKind.allCases
+    var hidden: Set<StartKind> = []
+    var visible: [StartKind] { order.filter { !hidden.contains($0) } }
+
+    init() {}
+
+    init(rawValue: String) {
+        order = []
+        for token in rawValue.split(separator: ",") {
+            let disabled = token.hasPrefix("-")
+            guard let kind = StartKind(rawValue: String(token.dropFirst(disabled ? 1 : 0))),
+                  !order.contains(kind) else { continue }
+            order.append(kind)
+            if disabled { hidden.insert(kind) }
+        }
+        order += StartKind.allCases.filter { !order.contains($0) }
+    }
+
+    var rawValue: String {
+        order.map { (hidden.contains($0) ? "-" : "") + $0.rawValue }.joined(separator: ",")
+    }
+
+    mutating func move(_ kind: StartKind, by offset: Int) {
+        guard let index = order.firstIndex(of: kind), order.indices.contains(index + offset) else { return }
+        order.swapAt(index, index + offset)
+    }
+
+    func primary(_ preferred: StartKind) -> StartKind? {
+        hidden.contains(preferred) ? visible.first : preferred
+    }
 }
 
 /// Fork: one model on a start button's menu: the exact ID passed to
@@ -1447,15 +1488,17 @@ struct StartModelOption: Codable, Hashable {
 /// Assistant (which may itself be "the agent's own setting": no flag).
 /// The hover menus on the start buttons fill these in.
 struct StartModels: Equatable {
+    var desktop: String?
     var claude: String?
     var codex: String?
     var agy: String?
     var claudeProvider: StartProviderSelection
     var codexProvider: StartProviderSelection
 
-    init(claude: String? = nil, codex: String? = nil, agy: String? = nil,
+    init(claude: String? = nil, codex: String? = nil, agy: String? = nil, desktop: String? = nil,
          claudeProvider: StartProviderSelection = .configuredDefault,
          codexProvider: StartProviderSelection = .configuredDefault) {
+        self.desktop = desktop
         self.claude = claude
         self.codex = codex
         self.agy = agy
@@ -1514,6 +1557,12 @@ enum BacklogStart {
     static let claudeModelListKey = "glint.backlog.claudeModelList"
     static let codexModelListKey = "glint.backlog.codexModelList"
     static let agyModelListKey = "glint.backlog.agyModelList"
+    static let desktopModelListKey = "glint.backlog.desktopModelList"
+    static let desktopDefaultModelKey = "glint.backlog.desktopDefaultModel"
+    static let desktopModelList = encodeModels([
+        "Gemini Neon", "Gemini Carbon", "Gemini Helium", "Gemini Hydrogen",
+        "Orchestrator", "Claude Opus 5.5", "Claude Sonnet 5.5"
+    ].map { StartModelOption(model: $0, note: "") })
     static let claudeDefaultModelKey = "glint.backlog.claudeDefaultModel"
     static let codexDefaultModelKey = "glint.backlog.codexDefaultModel"
     static let agyDefaultModelKey = "glint.backlog.agyDefaultModel"
