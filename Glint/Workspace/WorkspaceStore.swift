@@ -5603,6 +5603,13 @@ final class WorkspaceStore: ObservableObject {
             || view.remoteReviewContext != nil
     }
 
+    func antigravityFolder(for ws: Workspace) -> String? {
+        guard !ws.source.isRemote, let pane = ws.selectedTab?.focusedPane,
+              ws.panes[pane]?.remoteTarget == nil, !isRemotePane(wsID: ws.id, pane: pane) else { return nil }
+        if ws.source.isWorktree { return ws.source.worktreePath }
+        return ws.source.repoRoot ?? ws.panes[pane]?.workingDirectory
+    }
+
     func effectiveGitPath(for ws: Workspace) -> String? {
         if let p = ws.source.gitPath { return p }
         return (ws.selectedTab?.focusedPane).flatMap { ws.panes[$0]?.workingDirectory }

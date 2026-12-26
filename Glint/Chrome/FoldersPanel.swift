@@ -366,6 +366,7 @@ private struct FolderRow: View {
             }
             Button("Open in New Tab") { store.openShelfFolderInNewTab(path) }
                 .disabled(store.selectedWorkspace == nil)
+            Button("New Conversation in Antigravity Desktop") { AntigravityDesktop.open(folder: path) }
             Divider()
         }
         if let favorite {

@@ -905,6 +905,9 @@ private struct WorkspaceCard: View {
                 Button("New Worktree from Here…") {
                     store.openNewWorkspace(repoHint: wsRepoHint)
                 }
+                if let folder = store.antigravityFolder(for: ws) {
+                    Button("New Conversation in Antigravity Desktop") { AntigravityDesktop.open(folder: folder) }
+                }
                 if ws.source.isWorktree {
                     Button("Reveal Worktree in Finder") { store.revealWorktreeInFinder(ws.id) }
                 }

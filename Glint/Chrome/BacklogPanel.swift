@@ -463,6 +463,9 @@ struct BacklogRow: View {
         Divider()
         BacklogStatusMenu(item: item) { action in action(backlog, item) }
         if item.reported == nil, item.status == .todo || (item.status == .doing && workspace == nil) {
+            if let folder = item.project {
+                Button("Draft in Antigravity Desktop") { AntigravityDesktop.open(folder: folder, prompt: item.prompt) }
+            }
             Button("MN Start") { BacklogActions.requestStart(item, store: store, kind: .agy) }
             Button("CX Start") { BacklogActions.requestStart(item, store: store, kind: .codex) }
             Button("CC Start") { BacklogActions.requestStart(item, store: store, kind: .claude) }

@@ -1433,6 +1433,61 @@
         }
       }
     },
+    "New Conversation in Antigravity Desktop": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 Antigravity 桌面端新建对话"
+          }
+        }
+      }
+    },
+    "Draft in Antigravity Desktop": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 Antigravity 桌面端新建对话并填入提示词"
+          }
+        }
+      }
+    },
+    "Install the Antigravity desktop app. Antigravity IDE and the CLI are separate.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请安装 Antigravity 桌面端。Antigravity IDE 和 CLI 是独立的应用。"
+          }
+        }
+      }
+    },
+    "Choose an Antigravity project for this folder": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请选择此文件夹对应的 Antigravity 项目"
+          }
+        }
+      }
+    },
+    "Couldn't open a new conversation in Antigravity": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法在 Antigravity 中新建对话"
+          }
+        }
+      }
+    },
     "App icon": {
       "extractionState": "manual",
       "localizations": {
