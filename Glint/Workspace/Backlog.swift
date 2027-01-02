@@ -106,15 +106,20 @@ struct BacklogItem: Identifiable, Equatable {
     var originBy: String?
     var assignee: String?
     var syncRev: Int?
+    /// Fork: machine-local marker for synced teammate tasks without a map `node`
+    /// so they stay on the Project Map (Unsorted) until explicitly added to the inbox.
+    var mapOnly = false
 
-    /// Shown in the to-do panel. A stage planned on the map stays off the
-    /// panel until it's put in the inbox; anything being worked on shows.
+    /// Shown in the to-do panel. A stage planned on the map (or a teammate's
+    /// synced to-do kept on the map) stays off the panel until it's put in
+    /// the inbox; anything being worked on locally shows.
     var inPanel: Bool {
-        problem != nil || node == nil || inbox != nil || status.holdsWorkspace
+        if problem != nil || inbox != nil || status.holdsWorkspace { return true }
+        return node == nil && !mapOnly
     }
 
     var canRemoveFromInbox: Bool {
-        node != nil && inbox != nil && !status.holdsWorkspace && !status.isClosed
+        (node != nil || syncID != nil) && inbox != nil && !status.holdsWorkspace && !status.isClosed
     }
 
     /// File name minus `.md` and the `007-` number prefix — the secretary
@@ -159,7 +164,7 @@ enum BacklogDocument {
     private static let commentedKeys: Set<String> = ["id", "weight", "status", "created", "started", "closed", "workspace",
                                                      "images", "quadrant", "rank", "after", "reported", "inbox", "verifying",
                                                      "mode", "closed_by", "resume_agent", "resume_session",
-                                                     "sync_id", "origin_by", "assignee", "sync_rev"]
+                                                     "sync_id", "origin_by", "assignee", "sync_rev", "map_only"]
 
     static func lines(_ text: String) -> [String] {
         text.replacingOccurrences(of: "\r\n", with: "\n")
@@ -388,7 +393,8 @@ enum BacklogDocument {
             syncID: nonEmpty("sync_id"),
             originBy: nonEmpty("origin_by"),
             assignee: nonEmpty("assignee"),
-            syncRev: nonEmpty("sync_rev").flatMap(Int.init)
+            syncRev: nonEmpty("sync_rev").flatMap(Int.init),
+            mapOnly: nonEmpty("map_only")?.lowercased() == "true"
         )
     }
 }
@@ -1353,8 +1359,11 @@ final class BacklogStore: ObservableObject {
             text = try BacklogDocument.setField(text, "status", BacklogStatus.doing.rawValue)
             text = try BacklogDocument.setField(text, "started", Self.minuteString(today))
             // Started from the map: it's on today's list from now on.
-            if item.node != nil, item.inbox == nil {
+            if (item.node != nil || item.mapOnly), item.inbox == nil {
                 text = try BacklogDocument.setField(text, "inbox", Self.minuteString(today))
+            }
+            if item.mapOnly {
+                text = try BacklogDocument.removeFields(text, ["map_only"])
             }
             if pair, !item.isPair {
                 text = try BacklogDocument.setField(text, "mode", BacklogDocument.pairMode)
@@ -1383,8 +1392,14 @@ final class BacklogStore: ObservableObject {
     func moveToInbox(_ item: BacklogItem, now: Date = Date()) -> Bool {
         let fresh = Self.read(item.url)
         guard fresh.problem == nil, !fresh.status.isClosed else { return false }
-        guard fresh.inbox == nil else { return true }
-        return rewrite(item) { try BacklogDocument.setField($0, "inbox", Self.minuteString(now)) }
+        if fresh.inbox != nil && !fresh.mapOnly { return true }
+        return rewrite(item) { text in
+            var text = try BacklogDocument.setField(text, "inbox", Self.minuteString(now))
+            if fresh.mapOnly {
+                text = try BacklogDocument.removeFields(text, ["map_only"])
+            }
+            return text
+        }
     }
 
     @discardableResult
@@ -1392,7 +1407,13 @@ final class BacklogStore: ObservableObject {
         let fresh = Self.read(item.url)
         guard fresh.canRemoveFromInbox else { return false }
         knownPlacement[item.id] = nil
-        return rewrite(item) { try BacklogDocument.removeFields($0, ["inbox", "quadrant", "rank"]) }
+        return rewrite(item) { text in
+            var text = try BacklogDocument.removeFields(text, ["inbox", "quadrant", "rank"])
+            if fresh.node == nil && fresh.syncID != nil {
+                text = try BacklogDocument.setField(text, "map_only", "true")
+            }
+            return text
+        }
     }
 
     /// Planned on the map, not in the panel yet.

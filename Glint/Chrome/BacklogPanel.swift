@@ -394,7 +394,7 @@ struct BacklogRow: View {
         if !item.images.isEmpty { parts.append(Text("\(item.images.count) images")) }
         if let assignee = item.assignee, !assignee.isEmpty {
             parts.append(Text(verbatim: "→ \(assignee)"))
-        } else if let originBy = item.originBy, !originBy.isEmpty, originBy != relay.me?.id {
+        } else if let originBy = item.originBy, !originBy.isEmpty, originBy != relay.myMemberID {
             parts.append(Text(verbatim: "← \(originBy)"))
         }
         guard let first = parts.first else { return nil }

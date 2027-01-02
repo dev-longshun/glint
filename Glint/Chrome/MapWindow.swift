@@ -97,10 +97,14 @@ struct MapView: View {
             Spacer(minLength: 12)
             if let tree = maps.tree {
                 let slug = relay.projectSlug(for: tree.project)
-                let unreadCount = relay.unreadNodes(forProjectSlug: slug).count
+                let projectTodoSyncIDs = (tree.areas.flatMap { $0.features.flatMap(\.todos) } + tree.unsorted)
+                    .flatMap(\.flattened)
+                    .compactMap(\.item.syncID)
+                let unreadTodoCount = projectTodoSyncIDs.filter { relay.unreadTaskSyncIDs.contains($0) }.count
+                let unreadCount = relay.unreadNodes(forProjectSlug: slug).count + unreadTodoCount
                 if unreadCount > 0 {
                     TUIButton("Mark Read (\(unreadCount))") {
-                        relay.markAllMapNodesRead(projectSlug: slug)
+                        relay.markProjectRead(projectSlug: slug, todoSyncIDs: projectTodoSyncIDs)
                     }
                     .foregroundStyle(Color.red)
                 }
@@ -392,10 +396,10 @@ private struct MapTodoCard: View {
     @ViewBuilder
     private var inboxButton: some View {
         let item = todo.item
-        if item.node != nil, item.inbox != nil, editable {
+        if (item.node != nil || item.syncID != nil), item.inbox != nil, editable {
             TUIButton("Remove from Inbox") { act { $0.removeFromInbox($1) } }
                 .disabled(!item.canRemoveFromInbox)
-        } else if item.node != nil, !item.inPanel, editable {
+        } else if !item.inPanel, editable {
             TUIButton("Add to Inbox") { act { $0.moveToInbox($1) } }
         }
     }
@@ -568,6 +572,11 @@ private struct MapTodoCard: View {
         if let created = item.created { parts.append(Text("created \(created)")) }
         if let started = item.started { parts.append(Text("started \(started)")) }
         if let closed = item.closed { parts.append(Text("closed \(closed)")) }
+        if let assignee = item.assignee, !assignee.isEmpty {
+            parts.append(Text(verbatim: "→ \(assignee)"))
+        } else if let originBy = item.originBy, !originBy.isEmpty, originBy != TeamRelayStore.shared.myMemberID {
+            parts.append(Text(verbatim: "← \(originBy)"))
+        }
         let line = parts.enumerated().reduce(Text(verbatim: "")) { partial, part in
             partial + (part.offset == 0 ? Text(verbatim: "") : Text(verbatim: " · ")) + part.element
         }

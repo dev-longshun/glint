@@ -477,6 +477,7 @@ struct ToolbarHeader: View {
     @EnvironmentObject var store: WorkspaceStore
     @EnvironmentObject var updater: UpdaterController
     @ObservedObject private var relay = TeamRelayStore.shared
+    @ObservedObject private var backlog = BacklogStore.shared
     @AppStorage(BacklogStore.panelOpenKey) private var backlogOpen = false
     @AppStorage(SidePanel.tabKey) private var sidePanelTab = SidePanelTab.backlog.rawValue
     /// Traffic lights disappear in full screen, so the 78pt gutter we
@@ -567,7 +568,7 @@ struct ToolbarHeader: View {
                     SidePanel.toggle(.backlog)
                 }
                 .overlay(alignment: .topTrailing) {
-                    if relay.unreadTaskCount > 0 {
+                    if relay.unreadPanelTaskCount(in: backlog.items) > 0 {
                         Circle()
                             .fill(Color.red)
                             .frame(width: 7, height: 7)
@@ -581,7 +582,7 @@ struct ToolbarHeader: View {
                     MapWindowController.shared.toggle(store: store)
                 }
                 .overlay(alignment: .topTrailing) {
-                    if relay.unreadMapCount > 0 {
+                    if relay.unreadMapBadgeCount(in: backlog.items) > 0 {
                         Circle()
                             .fill(Color.red)
                             .frame(width: 7, height: 7)

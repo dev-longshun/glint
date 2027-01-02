@@ -68,6 +68,28 @@
         }
       }
     },
+    "%@ completed: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 完成了待办：%@"
+          }
+        }
+      }
+    },
+    "%@ dropped: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 放弃了待办：%@"
+          }
+        }
+      }
+    },
     "%@ failed (exit %lld).": {
       "extractionState": "manual",
       "localizations": {

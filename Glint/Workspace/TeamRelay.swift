@@ -104,20 +104,42 @@ enum TeamRelayDocument {
     static let projectPlaceholder = "{{PROJECT_ROOT}}"
     static let assetsPlaceholder = "{{ASSETS_DIR}}"
 
-    private static let machineLocalKeys: Set<String> = [
+    static let machineLocalKeys: Set<String> = [
         "workspace", "quadrant", "rank",
+        "inbox", "started", "verifying", "reported", "map_only",
         "resume_agent", "resume_session", "resume_cwd", "resume_flags",
         "resume_codex_home", "resume_provider",
     ]
 
+    /// True for execution states that belong only to the machine actively
+    /// running the task and must never overwrite a teammate's board or WIP limit.
+    static func isMachineLocalStatus(_ status: BacklogStatus) -> Bool {
+        switch status {
+        case .doing, .verifying, .parked:
+            return true
+        case .review, .todo, .done, .dropped:
+            return false
+        }
+    }
+
+    /// Maps a local status to the team-shared status sent over relay.
+    /// Machine-local execution states (`进行中`, `待验收`, `搁置`) normalize to `待办`;
+    /// planning (`待审核`, `待办`) and terminal states (`完成`, `放弃`) sync as-is.
+    static func sharedStatus(for status: BacklogStatus) -> BacklogStatus {
+        isMachineLocalStatus(status) ? .todo : status
+    }
+
     struct ExportResult: Equatable {
         var markdown: String
         var repo: String
+        var sharedStatus: BacklogStatus
         var localAssetPaths: [String]
     }
 
-    /// Rewrites local project & asset paths to relay placeholders and strips
-    /// machine-local keys (`workspace`, `quadrant`, `rank`, `resume_*`).
+    /// Rewrites local project & asset paths to relay placeholders, strips
+    /// machine-local keys (`workspace`, `quadrant`, `rank`, `inbox`, `started`,
+    /// `verifying`, `reported`, `map_only`, `resume_*`), and normalizes
+    /// machine-local execution statuses to `待办`.
     static func exportForRelay(
         markdown: String,
         projectDirs: [String],
@@ -131,8 +153,11 @@ enum TeamRelayDocument {
 
         var repo = "main"
         var matchedDir: String?
-        if let parsed = try? BacklogDocument.parse(markdown),
-           let rawProj = parsed.fields["project"], !rawProj.isEmpty {
+        let parsed = try? BacklogDocument.parse(markdown)
+        let rawStatus = parsed?.fields["status"].flatMap(BacklogStatus.init(rawValue:)) ?? .todo
+        let normalizedStatus = sharedStatus(for: rawStatus)
+
+        if let rawProj = parsed?.fields["project"], !rawProj.isEmpty {
             let normProj = MapProject.normalize(rawProj)
             if normProj.lowercased().hasSuffix("-marketing") || normProj.lowercased().contains("-marketing/") {
                 repo = "marketing"
@@ -155,7 +180,7 @@ enum TeamRelayDocument {
                 foundAssets.append(expanded)
             }
         }
-        if let parsed = try? BacklogDocument.parse(markdown) {
+        if let parsed {
             for img in parsed.images { noteAsset(img) }
         }
         let tildeAssets = "~/.glint/backlog/assets"
@@ -179,6 +204,9 @@ enum TeamRelayDocument {
         }
 
         var text = (try? BacklogDocument.removeFields(markdown, machineLocalKeys)) ?? markdown
+        if rawStatus != normalizedStatus {
+            text = (try? BacklogDocument.setField(text, "status", normalizedStatus.rawValue)) ?? text
+        }
         if let dir = matchedDir {
             text = text.replacingOccurrences(of: dir, with: projectPlaceholder)
             let home = FileManager.default.homeDirectoryForCurrentUser.path
@@ -190,11 +218,18 @@ enum TeamRelayDocument {
         text = text.replacingOccurrences(of: normalizedAssets, with: assetsPlaceholder)
         text = text.replacingOccurrences(of: tildeAssets, with: assetsPlaceholder)
 
-        return ExportResult(markdown: text, repo: repo, localAssetPaths: foundAssets)
+        return ExportResult(markdown: text, repo: repo, sharedStatus: normalizedStatus, localAssetPaths: foundAssets)
     }
 
-    /// Rewrites relay placeholders to local paths and stamps sync metadata.
-    /// Preserves local `workspace`, `quadrant`, `rank`, and `resume_*` when updating an existing file.
+    /// Rewrites relay placeholders to local paths, strips any remote machine-local
+    /// fields (including from older clients), and stamps sync metadata.
+    /// - Terminal remote states (`完成`, `放弃`) always propagate while preserving
+    ///   local session/history metadata.
+    /// - Non-terminal updates never import a teammate's execution state (`进行中`,
+    ///   `待验收`, `搁置`, `started`, `reported`, `inbox`), and preserve this
+    ///   machine's own local execution status and board placement.
+    /// - Newly synced tasks only enter this machine's inbox when explicitly
+    ///   assigned to `currentMemberID`; otherwise they stay on the Project Map.
     static func importFromRelay(
         markdown: String,
         localProjectRoot: String,
@@ -203,7 +238,9 @@ enum TeamRelayDocument {
         originBy: String?,
         assignee: String?,
         rev: Int,
-        existingLocalText: String? = nil
+        existingLocalText: String? = nil,
+        currentMemberID: String? = nil,
+        now: Date = Date()
     ) -> String {
         let normProj = MapProject.normalize(localProjectRoot)
         let normAssets = MapProject.normalize(localAssetsDir)
@@ -211,6 +248,16 @@ enum TeamRelayDocument {
         var text = markdown
             .replacingOccurrences(of: projectPlaceholder, with: normProj)
             .replacingOccurrences(of: assetsPlaceholder, with: normAssets)
+
+        // Never let remote machine-local state (e.g. from older clients) leak into this machine.
+        text = (try? BacklogDocument.removeFields(text, machineLocalKeys)) ?? text
+
+        let remoteParsed = try? BacklogDocument.parse(text)
+        let rawRemoteStatus = remoteParsed?.fields["status"].flatMap(BacklogStatus.init(rawValue:)) ?? .todo
+        let remoteStatus = sharedStatus(for: rawRemoteStatus)
+        if rawRemoteStatus != remoteStatus {
+            text = (try? BacklogDocument.setField(text, "status", remoteStatus.rawValue)) ?? text
+        }
 
         text = (try? BacklogDocument.setField(text, "sync_id", syncID)) ?? text
         if let originBy, !originBy.isEmpty {
@@ -221,21 +268,119 @@ enum TeamRelayDocument {
         }
         text = (try? BacklogDocument.setField(text, "sync_rev", String(rev))) ?? text
 
-        // Preserve machine-local placement & session fields on non-closed updates.
+        let assignedToMe = currentMemberID.map { !$0.isEmpty && assignee == $0 } ?? false
+
         if let existingLocalText, let localParsed = try? BacklogDocument.parse(existingLocalText) {
-            let remoteStatus = (try? BacklogDocument.parse(text))?.fields["status"].flatMap(BacklogStatus.init(rawValue:))
-            let keepAll = !(remoteStatus?.isClosed ?? false)
-            let preserveKeys = keepAll
-                ? ["workspace", "quadrant", "rank", "resume_agent", "resume_session", "resume_cwd", "resume_flags", "resume_codex_home", "resume_provider"]
-                : ["workspace", "resume_agent", "resume_session", "resume_cwd", "resume_flags", "resume_codex_home", "resume_provider"]
-            for key in preserveKeys {
-                if let val = localParsed.fields[key], !val.isEmpty {
-                    text = (try? BacklogDocument.setField(text, key, val)) ?? text
+            if remoteStatus.isClosed {
+                // Terminal state from teammate wins; keep local history/resume pointers only.
+                let closedPreserveKeys = [
+                    "workspace", "started",
+                    "resume_agent", "resume_session", "resume_cwd", "resume_flags",
+                    "resume_codex_home", "resume_provider",
+                ]
+                for key in closedPreserveKeys {
+                    if let val = localParsed.fields[key], !val.isEmpty {
+                        text = (try? BacklogDocument.setField(text, key, val)) ?? text
+                    }
                 }
+            } else {
+                // Preserve all machine-local execution state & board placement.
+                let preserveKeys = [
+                    "workspace", "quadrant", "rank",
+                    "inbox", "started", "verifying", "reported", "map_only",
+                    "resume_agent", "resume_session", "resume_cwd", "resume_flags",
+                    "resume_codex_home", "resume_provider",
+                ]
+                for key in preserveKeys {
+                    if let val = localParsed.fields[key], !val.isEmpty {
+                        text = (try? BacklogDocument.setField(text, key, val)) ?? text
+                    }
+                }
+                if let localStatus = localParsed.fields["status"].flatMap(BacklogStatus.init(rawValue:)),
+                   isMachineLocalStatus(localStatus) {
+                    text = (try? BacklogDocument.setField(text, "status", localStatus.rawValue)) ?? text
+                }
+                let previousAssignee = localParsed.fields["assignee"]
+                let newlyAssignedToMe = assignedToMe && previousAssignee != currentMemberID
+                if newlyAssignedToMe {
+                    text = (try? BacklogDocument.removeFields(text, ["map_only"])) ?? text
+                    if (localParsed.fields["inbox"] ?? "").isEmpty {
+                        text = (try? BacklogDocument.setField(text, "inbox", BacklogStore.minuteString(now))) ?? text
+                    }
+                }
+            }
+        } else if !remoteStatus.isClosed {
+            if assignedToMe {
+                text = (try? BacklogDocument.setField(text, "inbox", BacklogStore.minuteString(now))) ?? text
+            } else if (remoteParsed?.fields["node"] ?? "").isEmpty {
+                text = (try? BacklogDocument.setField(text, "map_only", "true")) ?? text
             }
         }
 
         return text
+    }
+
+    /// One-time cleanup for local files previously polluted by older relay builds
+    /// that copied a teammate's `进行中`/`待验收` or `inbox` fields onto this machine.
+    /// Returns the cleaned markdown if any polluted state was removed, otherwise nil.
+    static func sanitizeLegacyRemoteState(
+        localText: String,
+        remoteTask: RelayTaskRecord,
+        currentMemberID: String
+    ) -> String? {
+        guard !currentMemberID.isEmpty,
+              let updatedBy = remoteTask.updatedBy, !updatedBy.isEmpty, updatedBy != currentMemberID,
+              let localParsed = try? BacklogDocument.parse(localText) else {
+            return nil
+        }
+        let localStatus = localParsed.fields["status"].flatMap(BacklogStatus.init(rawValue:)) ?? .todo
+        guard !localStatus.isClosed else { return nil }
+        // Never touch a task that has a real workspace on this machine.
+        if let ws = localParsed.fields["workspace"], !ws.isEmpty { return nil }
+
+        let remoteParsed = try? BacklogDocument.parse(remoteTask.markdown)
+        let remoteRawStatus = BacklogStatus(rawValue: remoteTask.status)
+            ?? remoteParsed?.fields["status"].flatMap(BacklogStatus.init(rawValue:))
+            ?? .todo
+
+        var text = localText
+        var changed = false
+        var effectiveStatus = localStatus
+
+        // 1. Teammate's in-progress / verifying state leaked onto this machine without a local workspace.
+        if (localStatus == .doing || localStatus == .verifying),
+           (remoteRawStatus == .doing || remoteRawStatus == .verifying) {
+            let localStarted = localParsed.fields["started"] ?? ""
+            let remoteStarted = remoteParsed?.fields["started"] ?? ""
+            if localStarted.isEmpty || remoteStarted.isEmpty || localStarted == remoteStarted {
+                text = (try? BacklogDocument.setField(text, "status", BacklogStatus.todo.rawValue)) ?? text
+                text = (try? BacklogDocument.removeFields(text, ["started", "verifying", "reported"])) ?? text
+                effectiveStatus = .todo
+                changed = true
+            }
+        }
+
+        // 2. Teammate's own inbox timestamp leaked onto an unassigned task on this machine.
+        let originBy = localParsed.fields["origin_by"] ?? remoteTask.originBy
+        let assignee = localParsed.fields["assignee"] ?? remoteTask.assignee
+        let localQuadrant = localParsed.fields["quadrant"] ?? ""
+        let localInbox = localParsed.fields["inbox"] ?? ""
+        let remoteInbox = remoteParsed?.fields["inbox"] ?? ""
+        if originBy != currentMemberID,
+           assignee != currentMemberID,
+           localQuadrant.isEmpty,
+           !effectiveStatus.holdsWorkspace,
+           !localInbox.isEmpty,
+           !remoteInbox.isEmpty,
+           localInbox == remoteInbox {
+            text = (try? BacklogDocument.removeFields(text, ["inbox"])) ?? text
+            if (localParsed.fields["node"] ?? "").isEmpty {
+                text = (try? BacklogDocument.setField(text, "map_only", "true")) ?? text
+            }
+            changed = true
+        }
+
+        return changed ? text : nil
     }
 
     static func sha256Hex(_ string: String) -> String {
@@ -348,6 +493,8 @@ final class TeamRelayStore: ObservableObject {
     static let lastSeqKey = "glint.relay.lastSeq"
     static let unreadTasksKey = "glint.relay.unreadTasks"
     static let unreadMapNodesKey = "glint.relay.unreadMapNodes"
+    static let lastMemberIDKey = "glint.relay.lastMemberID"
+    static let sanitizedSlugsKey = "glint.relay.sanitizedSlugsV1"
     static let defaultServerURL = "https://glint.longjinapi.com"
 
     enum ConnectionState: Equatable {
@@ -378,20 +525,49 @@ final class TeamRelayStore: ObservableObject {
         }
     }
     @Published private(set) var connectionState: ConnectionState = .disabled
-    @Published private(set) var me: RelayMember?
+    @Published private(set) var me: RelayMember? {
+        didSet {
+            if let id = me?.id, !id.isEmpty {
+                cachedMemberID = id
+                UserDefaults.standard.set(id, forKey: Self.lastMemberIDKey)
+            }
+        }
+    }
     @Published private(set) var members: [RelayMember] = []
     @Published private(set) var unreadTaskSyncIDs: Set<String> = []
     @Published private(set) var unreadMapNodes: [String: Set<String>] = [:]
     @Published private(set) var lastSyncMessage: String?
 
+    private var cachedMemberID: String?
+    private var sanitizedSlugs: Set<String> = []
+
+    /// Current member ID, falling back to the last authenticated ID before the
+    /// initial `/v1/me` request finishes so local/remote ownership stays stable.
+    var myMemberID: String? {
+        me?.id ?? cachedMemberID
+    }
+
     var teammates: [RelayMember] {
-        members.filter { $0.id != me?.id }
+        members.filter { $0.id != myMemberID }
     }
 
     var unreadTaskCount: Int { unreadTaskSyncIDs.count }
 
     var unreadMapCount: Int {
         unreadMapNodes.values.reduce(0) { $0 + $1.count }
+    }
+
+    /// Unread synced tasks that are actually visible in the local to-do panel.
+    func unreadPanelTaskCount(in items: [BacklogItem]) -> Int {
+        items.filter { $0.inPanel && isTaskUnread($0) }.count
+    }
+
+    /// Unread map nodes plus unread synced tasks that live on the Project Map
+    /// (not currently shown in the local to-do panel, including completed tasks).
+    func unreadMapBadgeCount(in backlogItems: [BacklogItem]) -> Int {
+        let panelSyncIDs = Set(backlogItems.filter(\.inPanel).compactMap(\.syncID))
+        let mapOnlyUnreadTasks = unreadTaskSyncIDs.subtracting(panelSyncIDs).count
+        return unreadMapCount + mapOnlyUnreadTasks
     }
 
     private var lastSeq: Int {
@@ -441,6 +617,12 @@ final class TeamRelayStore: ObservableObject {
            let dict = try? JSONDecoder().decode([String: [String]].self, from: data) {
             unreadMapNodes = dict.mapValues(Set.init)
         }
+        cachedMemberID = UserDefaults.standard.string(forKey: Self.lastMemberIDKey)
+        if let json = UserDefaults.standard.string(forKey: Self.sanitizedSlugsKey),
+           let data = json.data(using: .utf8),
+           let arr = try? JSONDecoder().decode([String].self, from: data) {
+            sanitizedSlugs = Set(arr)
+        }
         connectionState = enabled ? .connecting : .disabled
     }
 
@@ -482,6 +664,26 @@ final class TeamRelayStore: ObservableObject {
     func markAllMapNodesRead(projectSlug: String) {
         guard unreadMapNodes.removeValue(forKey: projectSlug) != nil else { return }
         persistUnread()
+    }
+
+    func markProjectRead(projectSlug: String, todoSyncIDs: [String]) {
+        var changed = unreadMapNodes.removeValue(forKey: projectSlug) != nil
+        for sid in todoSyncIDs where !sid.isEmpty {
+            if unreadTaskSyncIDs.remove(sid) != nil {
+                changed = true
+            }
+        }
+        if changed {
+            persistUnread()
+        }
+    }
+
+    private func markSlugSanitized(_ slug: String) {
+        guard sanitizedSlugs.insert(slug).inserted else { return }
+        if let data = try? JSONEncoder().encode(sanitizedSlugs.sorted()),
+           let json = String(data: data, encoding: .utf8) {
+            UserDefaults.standard.set(json, forKey: Self.sanitizedSlugsKey)
+        }
     }
 
     func projectSlug(for item: BacklogItem) -> String? {
@@ -717,21 +919,35 @@ final class TeamRelayStore: ObservableObject {
 
         switch event.type {
         case "task.dispatched", "task.updated":
-            await syncProjectTasks(slug: slug)
-            if let syncID = event.syncId {
+            let changedIDs = await syncProjectTasks(slug: slug)
+            let incomingStatus = event.taskStatus.flatMap(BacklogStatus.init(rawValue:))
+            let isRemoteLocalWorkStatus = incomingStatus.map(TeamRelayDocument.isMachineLocalStatus) ?? false
+            let syncID = event.syncId
+            let hasMeaningfulChange = syncID.map { changedIDs.contains($0) } ?? !changedIDs.isEmpty
+            // Ignore legacy clients pushing teammate-only in-progress / verifying transitions
+            // when they did not change any shared content or terminal state locally.
+            if event.type == "task.updated", isRemoteLocalWorkStatus, !hasMeaningfulChange {
+                return
+            }
+            if let syncID, hasMeaningfulChange {
                 unreadTaskSyncIDs.insert(syncID)
                 persistUnread()
             }
-            if live {
+            if live && hasMeaningfulChange {
                 let actor = event.actor ?? String(localized: "Teammate")
                 let title = event.title ?? ""
                 let body: String
                 if event.type == "task.dispatched" {
-                    body = (event.assignee == me?.id)
+                    body = (event.assignee == myMemberID)
                         ? String(localized: "\(actor) assigned: \(title)")
                         : String(localized: "\(actor) added: \(title)")
+                } else if incomingStatus == .done {
+                    body = String(localized: "\(actor) completed: \(title)")
+                } else if incomingStatus == .dropped {
+                    body = String(localized: "\(actor) dropped: \(title)")
                 } else {
-                    body = String(localized: "\(actor) updated (\(event.taskStatus ?? "")): \(title)")
+                    let sharedLabel = incomingStatus.map { TeamRelayDocument.sharedStatus(for: $0).rawValue } ?? (event.taskStatus ?? "")
+                    body = String(localized: "\(actor) updated (\(sharedLabel)): \(title)")
                 }
                 postNotification(title: String(localized: "Glint Team Sync"), body: body)
             }
@@ -856,7 +1072,7 @@ final class TeamRelayStore: ObservableObject {
             "syncId": syncID,
             "repo": exported.repo,
             "title": item.title,
-            "status": item.status.rawValue,
+            "status": exported.sharedStatus.rawValue,
             "node": item.node,
             "originBy": originBy,
             "assignee": assignee,
@@ -891,18 +1107,28 @@ final class TeamRelayStore: ObservableObject {
         return response.task
     }
 
-    private func syncProjectTasks(slug: String) async {
+    @discardableResult
+    private func syncProjectTasks(slug: String) async -> Set<String> {
+        var changedIDs: Set<String> = []
         do {
             let res: TasksResponse = try await getJSON("/v1/projects/\(slug)/tasks")
+            let shouldSanitizeLegacy = myMemberID != nil && !sanitizedSlugs.contains(slug)
             for task in res.tasks {
-                await applyIncomingTask(task, slug: slug)
+                if await applyIncomingTask(task, slug: slug, sanitizeLegacy: shouldSanitizeLegacy) {
+                    changedIDs.insert(task.syncId)
+                }
+            }
+            if shouldSanitizeLegacy {
+                markSlugSanitized(slug)
             }
         } catch {
             NSLog("[glint-relay] syncProjectTasks failed (%@): %@", slug, error.localizedDescription)
         }
+        return changedIDs
     }
 
-    private func applyIncomingTask(_ task: RelayTaskRecord, slug: String) async {
+    @discardableResult
+    private func applyIncomingTask(_ task: RelayTaskRecord, slug: String, sanitizeLegacy: Bool = false) async -> Bool {
         let fm = FileManager.default
         let backlogDir = BacklogStore.defaultDirectory
         let doneDir = backlogDir.appendingPathComponent("done", isDirectory: true)
@@ -915,8 +1141,24 @@ final class TeamRelayStore: ObservableObject {
         if let existingURL, let existingText = try? String(contentsOf: existingURL, encoding: .utf8) {
             let existingItem = BacklogDocument.item(url: existingURL, text: existingText)
             if let localRev = existingItem.syncRev, localRev >= task.rev {
-                lastSyncedTaskHashes[task.syncId] = normalizedTaskHash(markdown: existingText, slug: slug)
-                return
+                if sanitizeLegacy,
+                   let myID = myMemberID,
+                   existingURL.deletingLastPathComponent().standardizedFileURL == backlogDir.standardizedFileURL,
+                   let cleaned = TeamRelayDocument.sanitizeLegacyRemoteState(
+                       localText: existingText,
+                       remoteTask: task,
+                       currentMemberID: myID
+                   ) {
+                    suppressLocalPush = true
+                    defer { suppressLocalPush = false }
+                    try? Data(cleaned.utf8).write(to: existingURL, options: .atomic)
+                    lastSyncedTaskHashes[task.syncId] = normalizedTaskHash(markdown: cleaned, slug: slug)
+                    BacklogStore.shared.reload()
+                    ProjectMapStore.shared.reloadIfChanged()
+                } else {
+                    lastSyncedTaskHashes[task.syncId] = normalizedTaskHash(markdown: existingText, slug: slug)
+                }
+                return false
             }
         }
 
@@ -938,10 +1180,12 @@ final class TeamRelayStore: ObservableObject {
             originBy: task.originBy,
             assignee: task.assignee,
             rev: task.rev,
-            existingLocalText: existingText
+            existingLocalText: existingText,
+            currentMemberID: myMemberID
         )
 
-        let remoteStatus = BacklogStatus(rawValue: task.status) ?? .todo
+        let rawRemoteStatus = BacklogStatus(rawValue: task.status) ?? .todo
+        let remoteStatus = TeamRelayDocument.sharedStatus(for: rawRemoteStatus)
         let targetDir = remoteStatus.isClosed ? doneDir : backlogDir
         let targetURL: URL
         if let existingURL {
@@ -962,6 +1206,10 @@ final class TeamRelayStore: ObservableObject {
                 : candidate
         }
 
+        let stripRev: (String) -> String = { (try? BacklogDocument.removeFields($0, ["sync_rev"])) ?? $0 }
+        let movedDirectory = existingURL.map { $0.deletingLastPathComponent().standardizedFileURL != targetDir.standardizedFileURL } ?? true
+        let meaningfulChange = existingText == nil || movedDirectory || stripRev(merged) != stripRev(existingText!)
+
         suppressLocalPush = true
         defer { suppressLocalPush = false }
         try? Data(merged.utf8).write(to: targetURL, options: .atomic)
@@ -971,6 +1219,7 @@ final class TeamRelayStore: ObservableObject {
         lastSyncedTaskHashes[task.syncId] = normalizedTaskHash(markdown: merged, slug: slug)
         BacklogStore.shared.reload()
         ProjectMapStore.shared.reloadIfChanged()
+        return meaningfulChange
     }
 
     private func findLocalTask(syncID: String, in dirs: [URL]) -> URL? {
