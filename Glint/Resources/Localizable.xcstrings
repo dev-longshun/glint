@@ -46,6 +46,17 @@
         }
       }
     },
+    "%@ added: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 新增了待办：%@"
+          }
+        }
+      }
+    },
     "%@ assigned: %@": {
       "extractionState": "manual",
       "localizations": {

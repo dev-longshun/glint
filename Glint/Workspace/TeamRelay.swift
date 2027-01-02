@@ -242,6 +242,22 @@ enum TeamRelayDocument {
         let digest = SHA256.hash(data: Data(string.utf8))
         return digest.map { String(format: "%02x", $0) }.joined()
     }
+
+    /// Decides whether a local to-do file should be pushed during background sync.
+    /// - Already-synced items (`sync_id` present) always sync across both `backlog/` and `done/`
+    ///   so completions and edits propagate bidirectionally.
+    /// - Unsynced items auto-sync ONLY when active (in `backlog/`, not closed) and their
+    ///   project directory matches the shared project's `sync_dirs` (or `dirs`).
+    static func shouldSyncTask(
+        hasSyncID: Bool,
+        isClosed: Bool,
+        inDoneFolder: Bool,
+        matchesProject: Bool,
+        matchesSyncDirs: Bool
+    ) -> Bool {
+        if hasSyncID { return matchesProject }
+        return !inDoneFolder && !isClosed && matchesSyncDirs
+    }
 }
 
 // MARK: - Pure Map Transforms (Frontmatter Preservation & Node Hashing)
@@ -392,6 +408,7 @@ final class TeamRelayStore: ObservableObject {
     private var reconnectDelay: TimeInterval = 2
     private var isRunning = false
     private var suppressLocalPush = false
+    private var isPushingTasks = false
 
     private var lastSyncedTaskHashes: [String: String] = [:]
     private var lastSyncedMapBodyHashes: [String: String] = [:]
@@ -475,6 +492,14 @@ final class TeamRelayStore: ObservableObject {
         return nil
     }
 
+    func syncableProjectSlug(for item: BacklogItem) -> String? {
+        guard let projectPath = item.project, !projectPath.isEmpty else { return nil }
+        for project in ProjectMapStore.shared.projects where project.ownsForSync(projectPath) {
+            return project.url.deletingPathExtension().lastPathComponent
+        }
+        return nil
+    }
+
     func projectSlug(for mapProject: MapProject) -> String {
         mapProject.url.deletingPathExtension().lastPathComponent
     }
@@ -487,7 +512,11 @@ final class TeamRelayStore: ObservableObject {
         if on {
             sharedProjects.insert(slug)
             if enabled {
-                Task { await syncProjectMap(slug: slug) }
+                Task {
+                    await syncProjectTasks(slug: slug)
+                    await syncProjectMap(slug: slug)
+                    await pushLocalTaskUpdates()
+                }
             }
         } else {
             sharedProjects.remove(slug)
@@ -596,6 +625,7 @@ final class TeamRelayStore: ObservableObject {
                 await syncProjectTasks(slug: slug)
                 await syncProjectMap(slug: slug)
             }
+            await pushLocalTaskUpdates()
             openWebSocket()
         } catch {
             connectionState = .error(error.localizedDescription)
@@ -695,9 +725,14 @@ final class TeamRelayStore: ObservableObject {
             if live {
                 let actor = event.actor ?? String(localized: "Teammate")
                 let title = event.title ?? ""
-                let body = event.type == "task.dispatched"
-                    ? String(localized: "\(actor) assigned: \(title)")
-                    : String(localized: "\(actor) updated (\(event.taskStatus ?? "")): \(title)")
+                let body: String
+                if event.type == "task.dispatched" {
+                    body = (event.assignee == me?.id)
+                        ? String(localized: "\(actor) assigned: \(title)")
+                        : String(localized: "\(actor) added: \(title)")
+                } else {
+                    body = String(localized: "\(actor) updated (\(event.taskStatus ?? "")): \(title)")
+                }
                 postNotification(title: String(localized: "Glint Team Sync"), body: body)
             }
         case "map.updated":
@@ -746,23 +781,51 @@ final class TeamRelayStore: ObservableObject {
     }
 
     private func pushLocalTaskUpdates() async {
-        guard enabled, !suppressLocalPush, me != nil else { return }
+        guard enabled, !suppressLocalPush, !isPushingTasks, me != nil else { return }
+        isPushingTasks = true
+        defer { isPushingTasks = false }
+
         let backlogDir = BacklogStore.defaultDirectory
-        let folders = [backlogDir, backlogDir.appendingPathComponent("done", isDirectory: true)]
-        for folder in folders {
+        let folders: [(URL, Bool)] = [
+            (backlogDir, false),
+            (backlogDir.appendingPathComponent("done", isDirectory: true), true),
+        ]
+        for (folder, inDoneFolder) in folders {
             let urls = (try? FileManager.default.contentsOfDirectory(
                 at: folder, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
             for url in urls where url.pathExtension.lowercased() == "md" {
                 guard let text = try? String(contentsOf: url, encoding: .utf8) else { continue }
                 let item = BacklogDocument.item(url: url, text: text)
-                guard item.problem == nil, let syncID = item.syncID, !syncID.isEmpty else { continue }
-                guard let slug = projectSlug(for: item), sharedProjects.contains(slug) else { continue }
-                let hash = normalizedTaskHash(markdown: text, slug: slug)
-                if lastSyncedTaskHashes[syncID] == hash { continue }
+                guard item.problem == nil else { continue }
+
+                let syncID = item.syncID?.isEmpty == false ? item.syncID : nil
+                let hasSyncID = syncID != nil
+                let projectSlugValue = projectSlug(for: item)
+                let syncSlugValue = syncableProjectSlug(for: item)
+                let matchesProject = projectSlugValue.map { sharedProjects.contains($0) } ?? false
+                let matchesSyncDirs = syncSlugValue.map { sharedProjects.contains($0) } ?? false
+
+                guard TeamRelayDocument.shouldSyncTask(
+                    hasSyncID: hasSyncID,
+                    isClosed: item.status.isClosed,
+                    inDoneFolder: inDoneFolder,
+                    matchesProject: matchesProject,
+                    matchesSyncDirs: matchesSyncDirs
+                ) else { continue }
+
+                guard let slug = hasSyncID ? projectSlugValue : syncSlugValue else { continue }
+
+                if let syncID {
+                    let hash = normalizedTaskHash(markdown: text, slug: slug)
+                    if lastSyncedTaskHashes[syncID] == hash { continue }
+                }
+
                 do {
                     _ = try await pushTaskItem(item, slug: slug, assignee: item.assignee)
+                } catch RelayHTTPError.conflict {
+                    await syncProjectTasks(slug: slug)
                 } catch {
-                    NSLog("[glint-relay] task push failed (%@): %@", syncID, error.localizedDescription)
+                    NSLog("[glint-relay] task push failed (%@): %@", syncID ?? url.lastPathComponent, error.localizedDescription)
                 }
             }
         }

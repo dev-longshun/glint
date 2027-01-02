@@ -133,4 +133,67 @@ final class TeamRelayTests: XCTestCase {
         XCTAssertNil(oldNodes["播放/难度画像"])
         XCTAssertNotNil(newNodes["播放/难度画像"])
     }
+
+    func testMapProjectSyncDirsFiltering() {
+        let withSyncDirs = """
+        ---
+        name: languageLearnByVideo
+        dirs:
+          - ~/Desktop/Program/00_use/languageLearnByVideo
+          - ~/Desktop/Program/00_use/languageLearnByVideo-marketing
+          - ~/Desktop/Program/00_use/woaideyu
+          - ~/Desktop/Program/00_use/woaideyu-marketing
+        sync_dirs:
+          - ~/Desktop/Program/00_use/languageLearnByVideo
+          - ~/Desktop/Program/00_use/languageLearnByVideo-marketing
+        ---
+        """
+        let proj = MapDocument.parse(url: URL(fileURLWithPath: "/tmp/languageLearnByVideo.md"), text: withSyncDirs)
+        XCTAssertTrue(proj.owns("~/Desktop/Program/00_use/woaideyu"))
+        XCTAssertFalse(proj.ownsForSync("~/Desktop/Program/00_use/woaideyu"))
+        XCTAssertFalse(proj.ownsForSync("~/Desktop/Program/00_use/woaideyu-marketing"))
+        XCTAssertTrue(proj.ownsForSync("~/Desktop/Program/00_use/languageLearnByVideo"))
+        XCTAssertTrue(proj.ownsForSync("~/Desktop/Program/00_use/languageLearnByVideo-marketing"))
+
+        let withoutSyncDirs = """
+        ---
+        name: 闲云置空
+        dirs:
+          - ~/Desktop/Program/00_use/xianyuzhikong
+          - ~/Desktop/Program/00_use/xianyuzhikong-marketing
+        ---
+        """
+        let proj2 = MapDocument.parse(url: URL(fileURLWithPath: "/tmp/xianyunzhikong.md"), text: withoutSyncDirs)
+        XCTAssertTrue(proj2.ownsForSync("~/Desktop/Program/00_use/xianyuzhikong"))
+        XCTAssertTrue(proj2.ownsForSync("~/Desktop/Program/00_use/xianyuzhikong-marketing"))
+        XCTAssertFalse(proj2.ownsForSync("~/Desktop/Program/00_use/other"))
+    }
+
+    func testShouldSyncTaskPolicy() {
+        // Active unsynced task in backlog/ matching sync_dirs -> auto-sync
+        XCTAssertTrue(TeamRelayDocument.shouldSyncTask(
+            hasSyncID: false, isClosed: false, inDoneFolder: false,
+            matchesProject: true, matchesSyncDirs: true
+        ))
+        // Active unsynced task only in legacy dir (e.g. woaideyu) -> do NOT auto-sync
+        XCTAssertFalse(TeamRelayDocument.shouldSyncTask(
+            hasSyncID: false, isClosed: false, inDoneFolder: false,
+            matchesProject: true, matchesSyncDirs: false
+        ))
+        // Historical unsynced task in done/ -> do NOT auto-sync
+        XCTAssertFalse(TeamRelayDocument.shouldSyncTask(
+            hasSyncID: false, isClosed: true, inDoneFolder: true,
+            matchesProject: true, matchesSyncDirs: true
+        ))
+        // Closed unsynced task even in backlog/ -> do NOT auto-sync
+        XCTAssertFalse(TeamRelayDocument.shouldSyncTask(
+            hasSyncID: false, isClosed: true, inDoneFolder: false,
+            matchesProject: true, matchesSyncDirs: true
+        ))
+        // Already-synced task moved to done/ -> MUST sync completion
+        XCTAssertTrue(TeamRelayDocument.shouldSyncTask(
+            hasSyncID: true, isClosed: true, inDoneFolder: true,
+            matchesProject: true, matchesSyncDirs: false
+        ))
+    }
 }

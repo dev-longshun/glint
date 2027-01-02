@@ -44,6 +44,9 @@ struct MapProject: Equatable, Identifiable {
     /// Folders whose to-dos belong to this project (a project can span
     /// several repositories).
     var dirs: [String] = []
+    /// Optional subset of `dirs` eligible for automatic team to-do sync.
+    /// When empty, all `dirs` participate in automatic sync.
+    var syncDirs: [String] = []
     var areas: [MapArea] = []
 
     /// `/System/Volumes/Data/Users/me/x/` and `~/x` both become `/Users/me/x`.
@@ -60,6 +63,18 @@ struct MapProject: Equatable, Identifiable {
         guard let path, !path.isEmpty else { return false }
         let target = Self.normalize(path).lowercased()
         return dirs.contains { dir in
+            let root = Self.normalize(dir).lowercased()
+            return target == root || target.hasPrefix(root + "/")
+        }
+    }
+
+    /// True when a to-do's `project:` is eligible for automatic team sync.
+    /// Falls back to `dirs` when `sync_dirs:` is not set in frontmatter.
+    func ownsForSync(_ path: String?) -> Bool {
+        let roots = syncDirs.isEmpty ? dirs : syncDirs
+        guard let path, !path.isEmpty else { return false }
+        let target = Self.normalize(path).lowercased()
+        return roots.contains { dir in
             let root = Self.normalize(dir).lowercased()
             return target == root || target.hasPrefix(root + "/")
         }
@@ -97,6 +112,9 @@ enum MapDocument {
                     if key == "dirs" {
                         let value = BacklogDocument.unquote(String(trimmed.dropFirst()).trimmingCharacters(in: .whitespaces))
                         if !value.isEmpty { project.dirs.append(value) }
+                    } else if key == "sync_dirs" {
+                        let value = BacklogDocument.unquote(String(trimmed.dropFirst()).trimmingCharacters(in: .whitespaces))
+                        if !value.isEmpty { project.syncDirs.append(value) }
                     }
                     continue
                 }
@@ -106,6 +124,7 @@ enum MapDocument {
                     String(line[line.index(after: colon)...]).trimmingCharacters(in: .whitespaces))
                 if key == "name", !value.isEmpty { project.name = value }
                 if key == "dirs", !value.isEmpty { project.dirs.append(value) }
+                if key == "sync_dirs", !value.isEmpty { project.syncDirs.append(value) }
             }
             body = lines[(end + 1)...]
         }
