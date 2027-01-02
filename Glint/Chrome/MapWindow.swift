@@ -12,6 +12,7 @@ struct MapView: View {
     @EnvironmentObject private var store: WorkspaceStore
     @ObservedObject private var maps = ProjectMapStore.shared
     @ObservedObject private var backlogReview = BacklogReviewState.shared
+    @ObservedObject private var relay = TeamRelayStore.shared
     @StateObject private var canvas = MapCanvasController()
     @State private var cache = MapLayoutCache()
     @AppStorage("glint.map.view") private var modeRaw = MapViewMode.planned.rawValue
@@ -26,8 +27,18 @@ struct MapView: View {
         ZStack(alignment: .top) {
             if let tree = maps.tree {
                 let layout = cache.layout(for: tree, mode: mode, expanded: expanded, palette: palette)
+                let slug = relay.projectSlug(for: tree.project)
+                let unreadNodes = relay.unreadNodes(forProjectSlug: slug)
+                let unreadTodoIDs = Set(
+                    (tree.areas.flatMap { $0.features.flatMap(\.todos) } + tree.unsorted)
+                        .flatMap(\.flattened)
+                        .filter { relay.isTaskUnread($0.item) }
+                        .map(\.id)
+                )
                 MapCanvas(scene: MapScene(project: tree.project, layout: layout, palette: palette,
-                                          selectedID: canvas.selectedID),
+                                          selectedID: canvas.selectedID,
+                                          unreadNodes: unreadNodes,
+                                          unreadTodoIDs: unreadTodoIDs),
                           controller: canvas)
                 legend
                 card(tree)
@@ -53,6 +64,16 @@ struct MapView: View {
             canvas.select(nil)
             expanded = []
         }
+        .onChange(of: canvas.selectedID) { _, newID in
+            guard let newID, let tree = maps.tree else { return }
+            let slug = relay.projectSlug(for: tree.project)
+            if newID.hasPrefix("f:") {
+                relay.markMapNodeRead(projectSlug: slug, node: String(newID.dropFirst(2)))
+            } else if newID.hasPrefix("t:"), let todo = tree.todo(id: String(newID.dropFirst(2))),
+                      let sid = todo.item.syncID {
+                relay.markTaskRead(sid)
+            }
+        }
         .onAppear {
             canvas.toggleFold = { area in expanded.formSymmetricDifference([area]) }
         }
@@ -74,7 +95,15 @@ struct MapView: View {
                 tally(tree).padding(.leading, 6)
             }
             Spacer(minLength: 12)
-            if maps.tree != nil {
+            if let tree = maps.tree {
+                let slug = relay.projectSlug(for: tree.project)
+                let unreadCount = relay.unreadNodes(forProjectSlug: slug).count
+                if unreadCount > 0 {
+                    TUIButton("Mark Read (\(unreadCount))") {
+                        relay.markAllMapNodesRead(projectSlug: slug)
+                    }
+                    .foregroundStyle(Color.red)
+                }
                 TUIButton("Whole Map") { canvas.fit() }
                 TUIButton("Back to Root") { canvas.home() }
                 TUIButton(verbatim: "−", help: "Zoom Out") { canvas.zoom(by: 0.8) }
@@ -135,7 +164,8 @@ struct MapView: View {
         if maps.projects.count > 1 {
             Menu {
                 ForEach(maps.projects) { project in
-                    Button(project.name) { maps.selectedID = project.id }
+                    let hasUnread = !relay.unreadNodes(forProjectSlug: relay.projectSlug(for: project)).isEmpty
+                    Button(hasUnread ? "\(project.name) •" : project.name) { maps.selectedID = project.id }
                 }
             } label: {
                 Text(verbatim: (current?.name ?? "—") + " ▾")

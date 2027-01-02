@@ -130,6 +130,7 @@ struct GlintSettingsView: View {
                     case .agents:     AgentsPane()
                     case .shortcuts:  ShortcutsPane()
                     case .archived:   ArchivedPane()
+                    case .team:       TeamRelaySettingsPane()
                     case .about:      AboutPane()
                     }
                 }
@@ -151,7 +152,7 @@ struct GlintSettingsView: View {
 // MARK: - Category model
 
 enum SettingsCategory: String, CaseIterable, Identifiable {
-    case general, appearance, terminal, agents, shortcuts, archived, about
+    case general, appearance, terminal, agents, shortcuts, archived, team, about
     var id: String { rawValue }
 
     var title: String {
@@ -162,6 +163,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
         case .agents:     return "Agents"
         case .shortcuts:  return "Shortcuts"
         case .archived:   return "Archived"
+        case .team:       return "Team Sync"
         case .about:      return "About"
         }
     }
@@ -173,6 +175,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
         case .agents:     return "Claude Code, Codex, OMP, Grok, Pi, hook routing"
         case .shortcuts:  return "Customize and save shortcuts"
         case .archived:   return "Parked workspaces"
+        case .team:       return "Relay server, shared projects, teammates"
         case .about:      return nil
         }
     }
@@ -184,6 +187,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
         case .agents:     return "sparkle"
         case .shortcuts:  return "command"
         case .archived:   return "archivebox"
+        case .team:       return "person.2.wave.2"
         case .about:      return "info.circle"
         }
     }

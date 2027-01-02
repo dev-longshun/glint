@@ -68,6 +68,8 @@ struct MapScene: Equatable {
     var palette: MapPalette
     var selectedID: String?
     var hoveredID: String?
+    var unreadNodes: Set<String> = []
+    var unreadTodoIDs: Set<String> = []
 }
 
 enum MapRenderer {
@@ -152,6 +154,9 @@ enum MapRenderer {
             case .todo(let todo):
                 drawTodo(todo, box: box, cell: cell, frame: frame, far: far, hair: hair, state: state,
                          scene: scene, in: ctx)
+                if scene.unreadTodoIDs.contains(todo.id) {
+                    drawUnreadBadge(on: frame, label: nil, palette: p, hair: hair, in: ctx)
+                }
             case .root(let name, let counts):
                 drawHead(name: name, counts: counts, style: .root, cell: cell, frame: frame, far: far,
                          scale: scale, hair: hair, state: state, palette: p, fonts: &fonts, in: ctx)
@@ -166,6 +171,11 @@ enum MapRenderer {
                 drawHead(name: feature.name, counts: counts, style: .feature(feature.state), cell: cell,
                          frame: frame, far: far, scale: scale, hair: hair, state: state, palette: p,
                          fonts: &fonts, in: ctx)
+                if let area = box.id.hasPrefix("f:") ? box.id.dropFirst(2) : nil,
+                   scene.unreadNodes.contains(String(area)) {
+                    drawUnreadBadge(on: frame, label: far ? nil : String(localized: "NEW"),
+                                    palette: p, hair: hair, in: ctx)
+                }
             case .folded(_, let count, let expanded):
                 // One plain line, no box: it stands for what needs no attention.
                 let text = NSAttributedString(
@@ -444,6 +454,34 @@ enum MapRenderer {
             text.draw(at: origin)
             right = origin.x - p.cellWidth * 1.5
         }
+    }
+
+    private static func drawUnreadBadge(on frame: CGRect, label: String?, palette p: MapPalette,
+                                        hair: CGFloat, in ctx: CGContext) {
+        let dotR = max(3.5, 4.0 * hair)
+        let dotCenter = CGPoint(x: frame.maxX - dotR * 0.4, y: frame.minY + dotR * 0.4)
+        ctx.saveGState()
+        ctx.setFillColor(NSColor.systemRed.cgColor)
+        ctx.fillEllipse(in: CGRect(x: dotCenter.x - dotR, y: dotCenter.y - dotR,
+                                   width: dotR * 2, height: dotR * 2))
+        if let label {
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: p.bold,
+                .foregroundColor: NSColor.white,
+            ]
+            let text = NSAttributedString(string: label, attributes: attrs)
+            let sz = text.size()
+            let pillRect = CGRect(x: dotCenter.x - dotR - sz.width - p.cellWidth * 1.6,
+                                  y: frame.minY - sz.height / 2,
+                                  width: sz.width + p.cellWidth,
+                                  height: sz.height + 2)
+            let pill = CGPath(roundedRect: pillRect, cornerWidth: 3, cornerHeight: 3, transform: nil)
+            ctx.addPath(pill)
+            ctx.setFillColor(NSColor.systemRed.cgColor)
+            ctx.fillPath()
+            text.draw(at: CGPoint(x: pillRect.minX + p.cellWidth / 2, y: pillRect.minY + 1))
+        }
+        ctx.restoreGState()
     }
 }
 

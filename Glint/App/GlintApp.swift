@@ -144,6 +144,7 @@ struct GlintApp: App {
                 .onAppear {
                     updater.startDeferred()
                     upstream.start()
+                    TeamRelayStore.shared.start()
                 }
                 // Live language switching: AppleLanguages (set in init) only
                 // applies on the next launch; this env value re-resolves

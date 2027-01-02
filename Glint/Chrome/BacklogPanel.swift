@@ -269,6 +269,7 @@ struct BacklogRow: View {
     @EnvironmentObject var store: WorkspaceStore
     @Environment(\.tuiStyle) private var tui
     @ObservedObject private var backlog = BacklogStore.shared
+    @ObservedObject private var relay = TeamRelayStore.shared
     let item: BacklogItem
     let expanded: Bool
     let toggleExpanded: () -> Void
@@ -291,6 +292,12 @@ struct BacklogRow: View {
                     if let number = item.number {
                         Text(verbatim: "#\(number)").foregroundStyle(TUIStyle.dim)
                     }
+                    if relay.isTaskUnread(item) {
+                        Circle()
+                            .fill(Color.red)
+                            .frame(width: 6, height: 6)
+                            .accessibilityLabel(Text("Unread update"))
+                    }
                     Text(verbatim: item.title)
                         .foregroundStyle(item.status == .parked ? TUIStyle.dim : TUIStyle.fg)
                         .lineLimit(expanded ? nil : 2)
@@ -312,6 +319,20 @@ struct BacklogRow: View {
                         HStack(spacing: 6) {
                             Spacer(minLength: 0)
                             if item.status != .review { TUICopyButton { item.prompt } }
+                            if relay.enabled, !relay.teammates.isEmpty, relay.projectSlug(for: item) != nil {
+                                Menu {
+                                    ForEach(relay.teammates) { member in
+                                        Button(member.name) {
+                                            Task { await relay.dispatch(item, to: member) }
+                                        }
+                                    }
+                                } label: {
+                                    Text("Forward").foregroundStyle(TUIStyle.link)
+                                }
+                                .menuStyle(.borderlessButton)
+                                .menuIndicator(.hidden)
+                                .fixedSize()
+                            }
                             actions
                         }
                         if canStart { startButtons }
@@ -333,6 +354,7 @@ struct BacklogRow: View {
         .onHover { hovering = $0 }
         .environment(\.startMenuOpenChanged) { startMenuOpen = $0 }
         .onTapGesture {
+            if let sid = item.syncID { relay.markTaskRead(sid) }
             if item.status == .review { BacklogReviewState.shared.open(item, mode: .review) }
             else { toggleExpanded() }
         }
@@ -370,6 +392,11 @@ struct BacklogRow: View {
         if item.status == .verifying, let waiting = waitingText { parts.append(waiting) }
         else if let age = ageText { parts.append(Text(age)) }
         if !item.images.isEmpty { parts.append(Text("\(item.images.count) images")) }
+        if let assignee = item.assignee, !assignee.isEmpty {
+            parts.append(Text(verbatim: "→ \(assignee)"))
+        } else if let originBy = item.originBy, !originBy.isEmpty, originBy != relay.me?.id {
+            parts.append(Text(verbatim: "← \(originBy)"))
+        }
         guard let first = parts.first else { return nil }
         let dot = Text(verbatim: " · ").foregroundColor(TUIStyle.dimmer)
         return parts.dropFirst().reduce(first.foregroundColor(TUIStyle.dim)) {
@@ -472,6 +499,15 @@ struct BacklogRow: View {
             Button("Edit Prompt…") { BacklogReviewState.shared.open(item, mode: .edit) }
         }
         Button("Copy Prompt") { backlog.copyPrompt(item) }
+        if relay.enabled, !relay.teammates.isEmpty, relay.projectSlug(for: item) != nil {
+            Menu("Forward to Teammate") {
+                ForEach(relay.teammates) { member in
+                    Button(member.name) {
+                        Task { await relay.dispatch(item, to: member) }
+                    }
+                }
+            }
+        }
         Button("Open File") { RecapStore.openFile(item.url) }
         Divider()
         BacklogStatusMenu(item: item) { action in action(backlog, item) }

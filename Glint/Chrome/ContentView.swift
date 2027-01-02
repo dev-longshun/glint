@@ -476,6 +476,7 @@ private struct SidebarEdgeDivider: View {
 struct ToolbarHeader: View {
     @EnvironmentObject var store: WorkspaceStore
     @EnvironmentObject var updater: UpdaterController
+    @ObservedObject private var relay = TeamRelayStore.shared
     @AppStorage(BacklogStore.panelOpenKey) private var backlogOpen = false
     @AppStorage(SidePanel.tabKey) private var sidePanelTab = SidePanelTab.backlog.rawValue
     /// Traffic lights disappear in full screen, so the 78pt gutter we
@@ -565,9 +566,29 @@ struct ToolbarHeader: View {
                                   active: todosShown) {
                     SidePanel.toggle(.backlog)
                 }
+                .overlay(alignment: .topTrailing) {
+                    if relay.unreadTaskCount > 0 {
+                        Circle()
+                            .fill(Color.red)
+                            .frame(width: 7, height: 7)
+                            .padding(.top, 9)
+                            .padding(.trailing, 9)
+                            .allowsHitTesting(false)
+                    }
+                }
                 // Fork: the project map opens in its own window.
                 ToolbarIconButton(symbol: "map", help: "Project Map") {
                     MapWindowController.shared.toggle(store: store)
+                }
+                .overlay(alignment: .topTrailing) {
+                    if relay.unreadMapCount > 0 {
+                        Circle()
+                            .fill(Color.red)
+                            .frame(width: 7, height: 7)
+                            .padding(.top, 9)
+                            .padding(.trailing, 9)
+                            .allowsHitTesting(false)
+                    }
                 }
                 ToolbarIconButton(symbol: "command", help: "Command Palette (⌘⇧P)") {
                     store.commandPaletteOpen = true

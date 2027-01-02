@@ -101,6 +101,11 @@ struct BacklogItem: Identifiable, Equatable {
     /// The conversation saved for History when the task finished.
     var resume: BacklogResume?
     var resumeProblem: String?
+    /// Fork: cross-machine relay sync fields (optional, backward-compatible).
+    var syncID: String?
+    var originBy: String?
+    var assignee: String?
+    var syncRev: Int?
 
     /// Shown in the to-do panel. A stage planned on the map stays off the
     /// panel until it's put in the inbox; anything being worked on shows.
@@ -153,7 +158,8 @@ enum BacklogDocument {
     /// `title` keep any `#` they contain.
     private static let commentedKeys: Set<String> = ["id", "weight", "status", "created", "started", "closed", "workspace",
                                                      "images", "quadrant", "rank", "after", "reported", "inbox", "verifying",
-                                                     "mode", "closed_by", "resume_agent", "resume_session"]
+                                                     "mode", "closed_by", "resume_agent", "resume_session",
+                                                     "sync_id", "origin_by", "assignee", "sync_rev"]
 
     static func lines(_ text: String) -> [String] {
         text.replacingOccurrences(of: "\r\n", with: "\n")
@@ -378,7 +384,11 @@ enum BacklogDocument {
             closedBy: nonEmpty("closed_by"),
             criteria: parsed.criteria,
             resume: resume,
-            resumeProblem: resume == nil && nonEmpty("resume_provider") != nil ? TaskProviderError.invalidBinding.localizedDescription : nil
+            resumeProblem: resume == nil && nonEmpty("resume_provider") != nil ? TaskProviderError.invalidBinding.localizedDescription : nil,
+            syncID: nonEmpty("sync_id"),
+            originBy: nonEmpty("origin_by"),
+            assignee: nonEmpty("assignee"),
+            syncRev: nonEmpty("sync_rev").flatMap(Int.init)
         )
     }
 }
@@ -884,6 +894,7 @@ final class BacklogStore: ObservableObject {
         do {
             try writeInPlace(item.url, transform)
             reload()
+            TeamRelayStore.shared.notifyLocalBacklogChanged()
             return true
         } catch {
             reload()
@@ -1069,6 +1080,7 @@ final class BacklogStore: ObservableObject {
         let moved = (try? Self.move(item.url, into: doneDirectory, closedAt: now)) != nil
         PairRegistry.shared.invalidate()
         reload()
+        TeamRelayStore.shared.notifyLocalBacklogChanged()
         return moved
     }
 

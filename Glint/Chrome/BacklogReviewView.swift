@@ -110,6 +110,7 @@ struct BacklogReviewView: View {
         .onAppear {
             draft = BacklogReviewState.shared.promptDrafts[request.itemID] ?? item?.prompt ?? ""
             loaded = true
+            if let sid = item?.syncID { TeamRelayStore.shared.markTaskRead(sid) }
         }
         .onChange(of: draft) { _, _ in
             BacklogReviewState.shared.promptDrafts[request.itemID] = edited ? draft : nil

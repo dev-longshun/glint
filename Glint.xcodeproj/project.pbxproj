@@ -69,6 +69,7 @@
 		4EC47B8DA99A679D88935CB8 /* PerformanceRegressionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B43EEEA275BAC1522032064C /* PerformanceRegressionTests.swift */; };
 		4ED4428EEC2AFB777092FAEF /* ShellRcBlockTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3B91F000C01FEA1C7E61F5A /* ShellRcBlockTests.swift */; };
 		5157C5439862F21202BCC44D /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9E67CF5D8552AE1F51386161 /* AppDelegate.swift */; };
+		533EF941A6ACFB09CB487B3A /* TeamRelayTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E1DCCAAEAF41095FA6C9C29 /* TeamRelayTests.swift */; };
 		57D99FDEAF8596DCDBC55ABE /* GrokHookInstallerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5BDAAD70DC4C2FC80F6DEA51 /* GrokHookInstallerTests.swift */; };
 		59A68E0E396F948F6CDA7984 /* CLIInstallation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8D247212AF50E779FC07DD96 /* CLIInstallation.swift */; };
 		611EDE6F719304AA0F04D251 /* FoldersPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = D915923DC1402786D01A71F9 /* FoldersPanel.swift */; };
@@ -90,8 +91,10 @@
 		6EE719F5F1D8C81751C74445 /* xterm.css in Resources */ = {isa = PBXBuildFile; fileRef = 49C5AC93BE947131B5611EF8 /* xterm.css */; };
 		7072B8575DB70B2367A7EE1D /* ReviewScopeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7F8C1899F93B387843907FF /* ReviewScopeTests.swift */; };
 		737CF019D95B5B626DA700D0 /* RecapPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9FAF41498316ECEEC226BFD8 /* RecapPanel.swift */; };
+		745622B40083294CEF288C2C /* TeamRelay.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9DBEE15F531BF9367722364 /* TeamRelay.swift */; };
 		79467AAA8C1E5D47194A8173 /* xterm-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = BD31B21D1D50D85D5D5E366A /* xterm-LICENSE.txt */; };
 		7D07A40DF6411A613624827A /* PaneSurfaceRepresentable.swift in Sources */ = {isa = PBXBuildFile; fileRef = 16137B405E48DBE262A15B6D /* PaneSurfaceRepresentable.swift */; };
+		7DC7D263FE0743E4CDEDF19C /* TeamRelaySettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = C8BB0218CA203726076C8E72 /* TeamRelaySettings.swift */; };
 		7E6DBB055150A4D140351EB6 /* symbols-nerd-font-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = 5627A3DA0ADBDC6194E2D7A7 /* symbols-nerd-font-LICENSE.txt */; };
 		7FC12666816053BEB64079CB /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 050E267AE14712D4D6633B4F /* Theme.swift */; };
 		8035FD46989977D6B701231B /* AssistantSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF784ECC0ED4E2A988731FE1 /* AssistantSettings.swift */; };
@@ -279,6 +282,7 @@
 		5A8933F67B4B6EEA3FD4E603 /* WorkspaceStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceStore.swift; sourceTree = "<group>"; };
 		5BDAAD70DC4C2FC80F6DEA51 /* GrokHookInstallerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GrokHookInstallerTests.swift; sourceTree = "<group>"; };
 		5DB06D8C68CA7B9C7E1E83E7 /* addon-fit.mjs */ = {isa = PBXFileReference; path = "addon-fit.mjs"; sourceTree = "<group>"; };
+		5E1DCCAAEAF41095FA6C9C29 /* TeamRelayTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TeamRelayTests.swift; sourceTree = "<group>"; };
 		60AF8E8F409F216A6D979ECC /* BotAPIConfigDialog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BotAPIConfigDialog.swift; sourceTree = "<group>"; };
 		65BE76E8E627A5347D565968 /* GitRefreshCoordinatorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GitRefreshCoordinatorTests.swift; sourceTree = "<group>"; };
 		677808A57BE53607DA391FC8 /* addon-fit-LICENSE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "addon-fit-LICENSE.txt"; sourceTree = "<group>"; };
@@ -340,7 +344,9 @@
 		C753FB652599A4C7900F8AA4 /* FontCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FontCatalog.swift; sourceTree = "<group>"; };
 		C819B844B4263CB7363A6664 /* QuickCommitButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuickCommitButton.swift; sourceTree = "<group>"; };
 		C82B0F532B8B13AB895CE778 /* AgyHookInstallerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgyHookInstallerTests.swift; sourceTree = "<group>"; };
+		C8BB0218CA203726076C8E72 /* TeamRelaySettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TeamRelaySettings.swift; sourceTree = "<group>"; };
 		C8CE97CEC40ECB2954522DD7 /* InfoPlist.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = InfoPlist.xcstrings; sourceTree = "<group>"; };
+		C9DBEE15F531BF9367722364 /* TeamRelay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TeamRelay.swift; sourceTree = "<group>"; };
 		C9E2B9ADF809766CE4278047 /* SafeJSON.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SafeJSON.swift; sourceTree = "<group>"; };
 		CD0D23407254A43C723EBE98 /* TerminalDocument.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalDocument.swift; sourceTree = "<group>"; };
 		D03AFC613028C5BB0D99238D /* zsh-autosuggestions.zsh */ = {isa = PBXFileReference; path = "zsh-autosuggestions.zsh"; sourceTree = "<group>"; };
@@ -511,6 +517,7 @@
 				4B8EDEAA2D0EAD42ED6F1915 /* SSHGitRunnerTests.swift */,
 				3FAD36B4BDB22AB47353C569 /* SyntaxHighlighterTests.swift */,
 				8A04FA222E96A5B7D58B3699 /* TaskProviderTests.swift */,
+				5E1DCCAAEAF41095FA6C9C29 /* TeamRelayTests.swift */,
 				E68E54AEC857143AFD84DA3D /* TerminalDocumentTests.swift */,
 				D5E915CEF581085DF7D1B9D1 /* UpdaterVersionTests.swift */,
 				DEEB37F39E654EF9574D8098 /* WebRemoteProtocolTests.swift */,
@@ -558,6 +565,7 @@
 				6D3B64992BBD5A190DFE36D2 /* SettingsView.swift */,
 				16C6F1A21D981840DA18EFFE /* SidebarUpdateBadges.swift */,
 				A8C269A6E9AE87961C3356DC /* SidebarView.swift */,
+				C8BB0218CA203726076C8E72 /* TeamRelaySettings.swift */,
 				FC52789A66AF3AEBB7B57483 /* TelegramConfirmSettings.swift */,
 				19393B081F30A7EA2E860D89 /* TerminalDocumentPanel.swift */,
 				050E267AE14712D4D6633B4F /* Theme.swift */,
@@ -636,6 +644,7 @@
 				8EDE0D7C434B8E9C76C4A297 /* Persistence.swift */,
 				9FECEF565910BA4B58EC6BBE /* ProjectMap.swift */,
 				A5F9D9078EEC4ECBC674DBD3 /* Recap.swift */,
+				C9DBEE15F531BF9367722364 /* TeamRelay.swift */,
 				54985267407D557AE5BD482B /* WorkLog.swift */,
 				5A8933F67B4B6EEA3FD4E603 /* WorkspaceStore.swift */,
 			);
@@ -959,6 +968,7 @@
 				D1EA62DA6A5ECE42430F35AE /* ShortcutStoreTests.swift in Sources */,
 				FAB0828152636BBBBC5989CD /* SyntaxHighlighterTests.swift in Sources */,
 				32782B64E31DB035BD739F0B /* TaskProviderTests.swift in Sources */,
+				533EF941A6ACFB09CB487B3A /* TeamRelayTests.swift in Sources */,
 				6D14AD612137286E170F6564 /* TerminalDocumentTests.swift in Sources */,
 				31B9D23C9642121D7D8930A9 /* UpdaterVersionTests.swift in Sources */,
 				B3EEBFD73C01D337FA3369BD /* WebRemoteProtocolTests.swift in Sources */,
@@ -1048,6 +1058,8 @@
 				456D76955277C3299291BF60 /* SyntaxHighlighter.swift in Sources */,
 				4DF6AB43639CA2DF63BC994D /* TaskProvider.swift in Sources */,
 				BD483338B93FBF92DBFB39C9 /* TaskProviders.swift in Sources */,
+				745622B40083294CEF288C2C /* TeamRelay.swift in Sources */,
+				7DC7D263FE0743E4CDEDF19C /* TeamRelaySettings.swift in Sources */,
 				C4876533FDBDA593756FE178 /* TelegramBridge.swift in Sources */,
 				8AC6F6DB6CB18E5D65F3042D /* TelegramConfirmSettings.swift in Sources */,
 				678B9E0C77833EBE1AA52AC3 /* TerminalDocument.swift in Sources */,
